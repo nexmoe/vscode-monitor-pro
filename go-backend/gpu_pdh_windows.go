@@ -49,6 +49,12 @@ const (
 	// them into a multi-gigabyte allocation.
 	maxPDHCounterBuffer = 16 << 20
 	maxPDHEnumChars     = 1 << 20
+
+	// Adapter naming and dedicated capacity only change on hotplug or a driver
+	// restart, so re-enumerating DXGI every second is wasted work. Thirty
+	// seconds bounds how long a stale name or capacity can survive, while an
+	// unknown LUID still triggers an immediate rebuild.
+	dxgiAdapterCacheTTL = 30 * time.Second
 )
 
 type pdhFmtCounterValueItem struct {
@@ -119,13 +125,16 @@ type gpuCounterSample struct {
 	engines     []gpuEngineSample
 	memory      []gpuMemorySample
 	engineValid bool
+	// memoryValid reports whether the memory counter produced a real reading
+	// this frame (including a valid empty instance set). Without it the
+	// aggregation must not expose DXGI capacity as a fake 0/capacity usage.
+	memoryValid bool
 }
 
-// queryGPUUtilization is the platform entry point used by the sampler. ok is
-// false when the reading failed, which tells the sampler to keep its previous
-// frame rather than overwrite it with an empty list.
-func queryGPUUtilization() ([]gpuAdapter, bool) {
-	adapters := enumerateGPUAdapters()
+// queryGPUUtilizationPlatform is the platform entry point used by the sampler.
+// ok is false when the reading failed, which tells the sampler to keep its
+// previous frame rather than overwrite it with an empty list.
+func queryGPUUtilizationPlatform() ([]gpuAdapter, bool) {
 	sample, err := sampleGPUCounters()
 	if err != nil || !sample.engineValid {
 		return nil, false
@@ -133,7 +142,23 @@ func queryGPUUtilization() ([]gpuAdapter, bool) {
 	if len(sample.engines) == 0 && len(sample.memory) == 0 {
 		return nil, true
 	}
-	return aggregateGPUAdapters(sample.engines, sample.memory, adapters), true
+
+	luids := make([]uint64, 0, len(sample.engines)+len(sample.memory))
+	seen := make(map[uint64]bool, cap(luids))
+	for _, engine := range sample.engines {
+		if !seen[engine.LUID] {
+			seen[engine.LUID] = true
+			luids = append(luids, engine.LUID)
+		}
+	}
+	for _, memory := range sample.memory {
+		if !seen[memory.LUID] {
+			seen[memory.LUID] = true
+			luids = append(luids, memory.LUID)
+		}
+	}
+
+	return aggregateGPUAdapters(sample.engines, sample.memory, sample.memoryValid, gpuAdaptersForLUIDs(luids)), true
 }
 
 func sampleGPUCounters() (gpuCounterSample, error) {
@@ -213,7 +238,7 @@ func sampleGPUCounters() (gpuCounterSample, error) {
 
 	state.ensureMemoryLocked()
 	if state.memory != 0 {
-		items, memoryValid, readErr := readFormattedCounterArray(state.memory, pdhFmtDouble)
+		items, memoryOK, readErr := readFormattedCounterArray(state.memory, pdhFmtDouble)
 		switch {
 		case readErr != nil:
 			// Memory is an add-on: its failure must not hide utilization.
@@ -221,7 +246,8 @@ func sampleGPUCounters() (gpuCounterSample, error) {
 				log.Printf("monitor: GPU memory counter read failed: %v", readErr)
 				state.memoryLogged = true
 			}
-		case memoryValid:
+		case memoryOK:
+			sample.memoryValid = true
 			sample.memory = make([]gpuMemorySample, 0, len(items))
 			for _, item := range items {
 				if item.Status != pdhStatusValidData && item.Status != pdhStatusNewData {
@@ -608,12 +634,51 @@ var iidIDXGIFactory1 = dxgiGUID{
 
 var dxgiFailureLogged sync.Once
 
-// noteDXGIFailure keeps a permanently broken DXGI from writing a line every
-// second into the backend log.
+// noteDXGIFailure keeps a permanently broken DXGI from writing a line on every
+// re-enumeration.
 func noteDXGIFailure(format string, args ...interface{}) {
 	dxgiFailureLogged.Do(func() {
 		log.Printf(format, args...)
 	})
+}
+
+type gpuAdapterCache struct {
+	mu        sync.Mutex
+	fetchedAt time.Time
+	adapters  []gpuAdapterInfo
+	indexed   map[uint64]bool
+}
+
+var dxgiAdapters gpuAdapterCache
+
+// gpuAdaptersForLUIDs caches the DXGI adapter list between samples and rebuilds
+// it when the TTL expires or a LUID appears that the cache does not know yet.
+// A failed enumeration keeps the empty cache for one TTL instead of running
+// once per sample.
+func gpuAdaptersForLUIDs(luids []uint64) []gpuAdapterInfo {
+	cache := &dxgiAdapters
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+
+	stale := cache.fetchedAt.IsZero() || time.Since(cache.fetchedAt) >= dxgiAdapterCacheTTL
+	unknown := false
+	for _, luid := range luids {
+		if !cache.indexed[luid] {
+			unknown = true
+			break
+		}
+	}
+	if !stale && !(unknown && len(cache.adapters) > 0) {
+		return cache.adapters
+	}
+
+	cache.adapters = enumerateGPUAdapters()
+	cache.fetchedAt = time.Now()
+	cache.indexed = make(map[uint64]bool, len(cache.adapters))
+	for _, adapter := range cache.adapters {
+		cache.indexed[adapter.LUID] = true
+	}
+	return cache.adapters
 }
 
 // enumerateGPUAdapters supplies names and dedicated VRAM for the LUIDs in the

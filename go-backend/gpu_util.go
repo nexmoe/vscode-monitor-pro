@@ -13,6 +13,12 @@ import (
 // gpuAdapter mirrors the fields the extension already consumes from
 // nvidia-smi/mactop, so the display layer needs no new metric. Temperature is
 // absent on purpose: the PDH sources carry no thermal reading.
+//
+// MemTotal is zero unless this frame also carried a dedicated-memory reading
+// for the adapter. Reporting the DXGI capacity without a usage figure would
+// render a permanent, plausible-looking 0/capacity chart when the memory
+// counters are missing; zero keeps gpuMem hidden through its existing
+// memTotal > 0 availability check.
 type gpuAdapter struct {
 	Name        string  `json:"model"`
 	Utilization float64 `json:"utilization"`
@@ -200,8 +206,11 @@ func parseHex32(value string) (uint32, bool) {
 // maximum.
 //
 // Memory counters are summed per LUID because they are per-phys (and, on the
-// newer counter set, per-part) readings of the same adapter's allocation.
-func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, adapters []gpuAdapterInfo) []gpuAdapter {
+// newer counter set, per-part) readings of the same adapter's allocation. The
+// memoryValid flag distinguishes "read zero bytes" from "no memory reading at
+// all": only a valid frame may expose capacity, and only adapters with an
+// actual instance may claim a zero usage.
+func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, memoryValid bool, adapters []gpuAdapterInfo) []gpuAdapter {
 	known := make(map[uint64]gpuAdapterInfo, len(adapters))
 	software := make(map[uint64]bool, len(adapters))
 	for _, adapter := range adapters {
@@ -235,22 +244,30 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, a
 	}
 
 	memUsed := make(map[uint64]float64, len(memory))
+	memSeen := make(map[uint64]bool, len(memory))
 	for _, sample := range memory {
-		if software[sample.LUID] || !isFinite(sample.Bytes) || sample.Bytes <= 0 {
+		if software[sample.LUID] || !isFinite(sample.Bytes) {
 			continue
 		}
-		memUsed[sample.LUID] += sample.Bytes
+		// An instance with zero bytes is a real "nothing allocated" reading and
+		// keeps the capacity visible; a missing instance is not.
+		memSeen[sample.LUID] = true
+		if sample.Bytes > 0 {
+			memUsed[sample.LUID] += sample.Bytes
+		}
 	}
 
 	// The union matters: an idle adapter may have no engine instances while its
 	// memory instances still exist, and dropping it would make the card list
 	// flicker between samples.
-	present := make(map[uint64]bool, len(busiest)+len(memUsed))
+	present := make(map[uint64]bool, len(busiest)+len(memSeen))
 	for luid := range busiest {
 		present[luid] = true
 	}
-	for luid := range memUsed {
-		present[luid] = true
+	if memoryValid {
+		for luid := range memSeen {
+			present[luid] = true
+		}
 	}
 	if len(present) == 0 {
 		return nil
@@ -269,8 +286,10 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, a
 		adapter := gpuAdapter{
 			Name:        known[luid].Name,
 			Utilization: clampPercent(busiest[luid]),
-			MemUsed:     memUsed[luid],
-			MemTotal:    known[luid].VRAM,
+		}
+		if memoryValid && memSeen[luid] {
+			adapter.MemUsed = memUsed[luid]
+			adapter.MemTotal = known[luid].VRAM
 		}
 		if adapter.Name == "" {
 			// DXGI is best effort; unidentified adapters still deserve a stable

@@ -22,11 +22,17 @@ const (
 	// Rolling window over battery charge-rate samples, kept from the previous
 	// per-request behaviour (5 samples, now one per sampler tick).
 	sampleWindow = 5
-	// A PDH call that never returns must not stall the shared sampler or make
-	// every tick start another query; the first tick that notices the overrun
-	// logs it once and later ticks skip until the call returns.
-	gpuSampleTimeout = 800 * time.Millisecond
+	// Consecutive skipped ticks after which the cached cards are dropped. One
+	// slow sample is tolerable, but three missed ticks at the one-second
+	// cadence means the panel has shown stale numbers for roughly three
+	// seconds; hiding the cards is safer than freezing a plausible-looking
+	// curve.
+	gpuStaleSkipTicks = 3
 )
+
+// gpuSampleTimeout is a variable so tests can shorten the window instead of
+// sleeping for the production value.
+var gpuSampleTimeout = 800 * time.Millisecond
 
 var (
 	metricsMu    sync.RWMutex
@@ -42,15 +48,25 @@ var (
 	gpuSampleMu           sync.Mutex
 	gpuSampleStarted      time.Time
 	gpuSampleTimeoutShown bool
+	gpuSampleMisses       int
+	gpuStaleNotified      bool
 	gpuPanicOnce          sync.Once
 )
 
-// startSampler seeds the cache synchronously, so the first request after
-// startup already gets a real value, then keeps it fresh in the background.
-func startSampler() {
+// queryGPUUtilization is the platform sampler seam. Tests substitute it to
+// exercise gating, panic recovery and the timeout path without PDH/DXGI.
+var queryGPUUtilization = queryGPUUtilizationPlatform
+
+// seedSamples warms the caches synchronously, so the first request after
+// startup already gets a real value.
+func seedSamples() {
 	refreshSamples()
 	time.Sleep(samplerWarmup)
 	refreshSamples()
+}
+
+func startSampler() {
+	seedSamples()
 
 	go func() {
 		for range time.NewTicker(samplerInterval).C {
@@ -72,20 +88,35 @@ func refreshSamples() {
 // The rate counter behind GPU utilization needs two observations, and every
 // VS Code window polls the shared backend independently; deriving that interval
 // inside a request would make it follow the request pattern and produce short,
-// invalid intervals. Only the first request that actually needs GPU data arms
-// the sampler, so machines with every GPU metric disabled never pay for it.
+// invalid intervals. A request arms the sampler only when its metric list needs
+// GPU data; a request without ?metrics asks for the full payload and therefore
+// arms it too.
 func refreshGPUAdapters() {
 	if !currentGPUEnabled() {
 		return
 	}
 
+	clearStaleCache := false
 	gpuSampleMu.Lock()
 	if !gpuSampleStarted.IsZero() {
-		if !gpuSampleTimeoutShown && time.Since(gpuSampleStarted) >= gpuSampleTimeout {
-			log.Printf("monitor: GPU sampling has not returned within %s; skipping until it does", gpuSampleTimeout)
-			gpuSampleTimeoutShown = true
+		if time.Since(gpuSampleStarted) >= gpuSampleTimeout {
+			gpuSampleMisses++
+			if !gpuSampleTimeoutShown {
+				log.Printf("monitor: GPU sampling has not returned within %s; skipping samples until it does", gpuSampleTimeout)
+				gpuSampleTimeoutShown = true
+			}
+			if gpuSampleMisses >= gpuStaleSkipTicks && !gpuStaleNotified {
+				gpuStaleNotified = true
+				clearStaleCache = true
+				log.Printf("monitor: GPU readings have not updated for %d consecutive samples; hiding the cached cards", gpuSampleMisses)
+			}
 		}
 		gpuSampleMu.Unlock()
+		if clearStaleCache {
+			// Clearing outside gpuSampleMu avoids taking the two locks in
+			// opposite orders from the sampling goroutine.
+			setGPUAdapters(nil)
+		}
 		return
 	}
 	gpuSampleStarted = time.Now()
@@ -99,6 +130,8 @@ func refreshGPUAdapters() {
 			gpuSampleMu.Lock()
 			gpuSampleStarted = time.Time{}
 			gpuSampleTimeoutShown = false
+			gpuSampleMisses = 0
+			gpuStaleNotified = false
 			gpuSampleMu.Unlock()
 		}()
 
