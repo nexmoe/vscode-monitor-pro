@@ -8,12 +8,12 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ### Changed
 
-- **Memory Used is replaced by Swap**: the opt-in status bar item and the Resource Usage card now report swap used/total instead of total used memory. Swap comes from the existing data sources (systeminformation on Linux and macOS, gopsutil `SwapMemory` in the Windows backend, mactop's own swap figures on Apple Silicon), so the numbers match what the operating system reports. The status bar switch stays off by default while the dashboard card is enabled, and the card is hidden on hosts without swap space. Swap draws a yellow line, distinct from Memory's green.
-- **Memory Active is now Memory**: the status bar item, the Resource Usage card and its setting description are shortened to Memory. The figure is unchanged and still active memory (`mem.active`); on Windows and on the mactop backend, which report no separate active figure, it remains equal to used memory.
+- **Memory Used is now Swap**: the status bar entry and Resource Usage card show swap used/total instead of total used memory. The status bar item is still off by default; the card is on by default, drawn in yellow, and hidden when the system has no swap.
+- **Memory Active is now Memory**: the status bar entry and card are renamed; the value is unchanged.
 
 ### Breaking Changes
 
-- **Metric and settings identifiers were renamed, with no migration**: `memoryActive` becomes `memory` and `memoryUsed` becomes `swap` in the status bar sections, in the Resource Usage card ids (`memActive` to `memory`, `memUsed` to `swap`), in the `monitor-pro.metrics.*` switches, and in the keys of `metricsOrder`, `significantDigits` and `resourceUsage.charts`. Values stored under the old names are ignored: the new switches fall back to their manifest defaults (Memory on, Swap off), and a customized `metricsOrder` keeps its stored list, so Memory and Swap have to be added to it again to show up in the status bar. A stored `resourceUsage.chartsOrder` loses its `memActive`/`memUsed` entries when normalized against the new ids, so Memory and Swap are appended after the cards that order still names, in registry order.
+- **Metric settings were renamed without migration**: `memoryActive` becomes `memory` and `memoryUsed` becomes `swap` in `monitor-pro.metrics.*`, `metricsOrder`, `significantDigits`, and `resourceUsage.charts` / `chartsOrder`. Values stored under the old keys are ignored. If you customized `metricsOrder`, add `memory` and `swap`; if you customized `chartsOrder`, the old `memActive` / `memUsed` entries are dropped and the two cards are appended in registry order.
 
 ## [0.11.0] - 2026-11-01
 
