@@ -1,0 +1,304 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// gpuAdapter mirrors the fields the extension already consumes from
+// nvidia-smi/mactop, so the display layer needs no new metric. Temperature is
+// absent on purpose: the PDH sources carry no thermal reading.
+type gpuAdapter struct {
+	Name        string  `json:"model"`
+	Utilization float64 `json:"utilization"`
+	MemUsed     float64 `json:"memUsed"`
+	MemTotal    float64 `json:"memTotal"`
+}
+
+// gpuEngineSample is one instance of \GPU Engine(*)\Utilization Percentage.
+// Every instance belongs to a single process; the adapter total is assembled by
+// aggregation below instead of being read from the counter.
+type gpuEngineSample struct {
+	LUID        uint64
+	Phys        uint32
+	Eng         uint32
+	EngType     string
+	Utilization float64
+}
+
+// gpuMemorySample is one instance of the per-adapter dedicated memory counter.
+type gpuMemorySample struct {
+	LUID  uint64
+	Phys  uint32
+	Bytes float64
+}
+
+// gpuAdapterInfo is the DXGI view of an adapter. It is only used to label the
+// LUIDs found in the counters and to expose the dedicated VRAM capacity.
+type gpuAdapterInfo struct {
+	LUID     uint64
+	Name     string
+	VRAM     float64
+	Software bool
+}
+
+// parseGPUCounterInstance accepts the documented shape
+//
+//	pid_<pid>_luid_<high>_<low>_phys_<n>_eng_<n>_engtype_<type>
+//
+// Every field is required, but they are looked up by name so a future field
+// insertion or a reordering cannot silently produce a wrong sample. engtype is
+// the only value that may contain underscores and it is documented as the last
+// field, so the remainder of the name belongs to it. Anything malformed is
+// dropped instead of failing the whole GPU reading.
+func parseGPUCounterInstance(name string) (gpuEngineSample, bool) {
+	var sample gpuEngineSample
+	fields := strings.Split(name, "_")
+	var havePID, haveLUID, havePhys, haveEng, haveType bool
+
+	for i := 0; i < len(fields); i++ {
+		switch fields[i] {
+		case "pid":
+			if _, ok := parseDecimalField(fields, i); !ok {
+				return sample, false
+			}
+			havePID = true
+			i++
+		case "luid":
+			if i+2 >= len(fields) {
+				return sample, false
+			}
+			luid, ok := parseLUID(fields[i+1], fields[i+2])
+			if !ok {
+				return sample, false
+			}
+			sample.LUID = luid
+			haveLUID = true
+			i += 2
+		case "phys":
+			value, ok := parseDecimalField(fields, i)
+			if !ok {
+				return sample, false
+			}
+			sample.Phys = value
+			havePhys = true
+			i++
+		case "eng":
+			value, ok := parseDecimalField(fields, i)
+			if !ok {
+				return sample, false
+			}
+			sample.Eng = value
+			haveEng = true
+			i++
+		case "engtype":
+			if i+1 >= len(fields) {
+				return sample, false
+			}
+			sample.EngType = strings.Join(fields[i+1:], "_")
+			haveType = true
+			// engtype is the tail of the instance name; stop scanning so a
+			// value such as "Video_Decode" is not split into further fields.
+			i = len(fields)
+		}
+	}
+
+	if !havePID || !haveLUID || !havePhys || !haveEng || !haveType || sample.EngType == "" {
+		return gpuEngineSample{}, false
+	}
+	return sample, true
+}
+
+// parseGPUMemoryInstance accepts the documented memory counter shape
+//
+//	luid_<high>_<low>_phys_<n>
+//
+// The phys component is what makes the instance a per-adapter reading, so an
+// instance without it is treated as malformed rather than guessed.
+func parseGPUMemoryInstance(name string) (gpuMemorySample, bool) {
+	var sample gpuMemorySample
+	fields := strings.Split(name, "_")
+	var haveLUID, havePhys bool
+
+	for i := 0; i < len(fields); i++ {
+		switch fields[i] {
+		case "luid":
+			if i+2 >= len(fields) {
+				return sample, false
+			}
+			luid, ok := parseLUID(fields[i+1], fields[i+2])
+			if !ok {
+				return sample, false
+			}
+			sample.LUID = luid
+			haveLUID = true
+			i += 2
+		case "phys":
+			value, ok := parseDecimalField(fields, i)
+			if !ok {
+				return sample, false
+			}
+			sample.Phys = value
+			havePhys = true
+			i++
+		}
+	}
+
+	if !haveLUID || !havePhys {
+		return gpuMemorySample{}, false
+	}
+	return sample, true
+}
+
+func parseDecimalField(fields []string, marker int) (uint32, bool) {
+	if marker+1 >= len(fields) {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(fields[marker+1], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(value), true
+}
+
+func parseLUID(high, low string) (uint64, bool) {
+	highPart, ok := parseHex32(high)
+	if !ok {
+		return 0, false
+	}
+	lowPart, ok := parseHex32(low)
+	if !ok {
+		return 0, false
+	}
+	return uint64(highPart)<<32 | uint64(lowPart), true
+}
+
+func parseHex32(value string) (uint32, bool) {
+	value = strings.TrimPrefix(strings.TrimPrefix(value, "0x"), "0X")
+	parsed, err := strconv.ParseUint(value, 16, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(parsed), true
+}
+
+// aggregateGPUAdapters implements the Task Manager convention: utilization of
+// an engine is the sum over the processes using it, and the busiest engine
+// represents the whole adapter. Averaging engines or adapters would understate
+// a card whose 3D engine is saturated while its copy engine idles.
+//
+// Memory counters are summed per LUID because they are per-phys (and, on the
+// newer counter set, per-part) readings of the same adapter's allocation.
+func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, adapters []gpuAdapterInfo) []gpuAdapter {
+	known := make(map[uint64]gpuAdapterInfo, len(adapters))
+	software := make(map[uint64]bool, len(adapters))
+	for _, adapter := range adapters {
+		if adapter.Software {
+			software[adapter.LUID] = true
+			continue
+		}
+		known[adapter.LUID] = adapter
+	}
+
+	engineTotals := make(map[gpuEngineKey]float64, len(engines))
+	for _, engine := range engines {
+		if software[engine.LUID] || !isFinite(engine.Utilization) {
+			continue
+		}
+		engineTotals[gpuEngineKey{
+			LUID:    engine.LUID,
+			Phys:    engine.Phys,
+			Eng:     engine.Eng,
+			EngType: engine.EngType,
+		}] += engine.Utilization
+	}
+
+	busiest := make(map[uint64]float64, len(engineTotals))
+	for key, total := range engineTotals {
+		// The presence check matters for a legitimate 0% engine: storing only
+		// strictly greater totals would drop an idle adapter when its memory
+		// counters are unavailable.
+		if current, seen := busiest[key.LUID]; !seen || total > current {
+			busiest[key.LUID] = total
+		}
+	}
+
+	memUsed := make(map[uint64]float64, len(memory))
+	for _, sample := range memory {
+		if software[sample.LUID] || !isFinite(sample.Bytes) || sample.Bytes <= 0 {
+			continue
+		}
+		memUsed[sample.LUID] += sample.Bytes
+	}
+
+	// The union matters: an idle adapter may have no engine instances while its
+	// memory instances still exist, and dropping it would make the card list
+	// flicker between samples.
+	present := make(map[uint64]bool, len(busiest)+len(memUsed))
+	for luid := range busiest {
+		present[luid] = true
+	}
+	for luid := range memUsed {
+		present[luid] = true
+	}
+	if len(present) == 0 {
+		return nil
+	}
+
+	luids := make([]uint64, 0, len(present))
+	for luid := range present {
+		luids = append(luids, luid)
+	}
+	// Stable order keeps the per-card array view from reshuffling between
+	// samples and makes the fallback names below deterministic.
+	sort.Slice(luids, func(i, j int) bool { return luids[i] < luids[j] })
+
+	result := make([]gpuAdapter, 0, len(luids))
+	for index, luid := range luids {
+		adapter := gpuAdapter{
+			Name:        known[luid].Name,
+			Utilization: clampPercent(busiest[luid]),
+			MemUsed:     memUsed[luid],
+			MemTotal:    known[luid].VRAM,
+		}
+		if adapter.Name == "" {
+			// DXGI is best effort; unidentified adapters still deserve a stable
+			// label instead of an empty one.
+			adapter.Name = fmt.Sprintf("GPU %d", index)
+		}
+		if adapter.MemUsed < 0 {
+			adapter.MemUsed = 0
+		}
+		// The view renders used/total as a percentage, so driver accounting that
+		// exceeds the DXGI capacity would draw above 100%.
+		if adapter.MemTotal > 0 && adapter.MemUsed > adapter.MemTotal {
+			adapter.MemUsed = adapter.MemTotal
+		}
+		result = append(result, adapter)
+	}
+	return result
+}
+
+type gpuEngineKey struct {
+	LUID    uint64
+	Phys    uint32
+	Eng     uint32
+	EngType string
+}
+
+func clampPercent(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 100 {
+		return 100
+	}
+	return value
+}
+
+func isFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
