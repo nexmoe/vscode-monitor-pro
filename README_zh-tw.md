@@ -13,7 +13,7 @@
 
 Monitor Pro 是一款即時系統資源監控工具，直接在 VS Code 狀態列和專屬 Webview 面板中呈現。本擴充套件在設計之初就考慮了跨平台與遠端開發機效能監控的需求，在本機系統、Remote SSH、WSL 上均有完整的實作。
 
-採用**混合架構**：Windows 上使用原生 Go 二進位，繞開 PowerShell/WMI 的開銷，收集速度相較於 `systeminformation` **提升 10 倍以上**；macOS Apple Silicon 機器使用 [mactop](https://github.com/metaspartan/mactop)（若已啟用）透過 Prometheus HTTP 端點取得 SoC 層級指標（CPU/GPU/ANE 功率、溫度）；Linux 和未啟用 mactop 的 macOS 使用 Node.js (`systeminformation`) 資料來源。資料來源絕不會自動切換：mactop 啟用期間若啟動失敗即停止收集，改用內建資料來源是失敗通知裡提供的顯式選項。
+採用**混合架構**：Windows 上使用原生 Go 二進位，繞開 PowerShell/WMI 的開銷，收集速度相較於 `systeminformation` **提升 10 倍以上**；macOS Apple Silicon 機器使用 [mactop](https://github.com/metaspartan/mactop)（若已啟用）透過 Prometheus HTTP 端點取得 SoC 層級指標（CPU/GPU/ANE 功率、溫度）；Linux 和未啟用 mactop 的 macOS 使用 Node.js (`systeminformation`) 資料來源。Windows 上同一個 Go 後端還透過 PDH/DXGI 讀取整卡 GPU 使用率與專用顯示記憶體，不依賴 GPU 廠商。資料來源絕不會自動切換：mactop 啟用期間若啟動失敗即停止收集，改用內建資料來源是失敗通知裡提供的顯式選項。
 
 > [!WARNING]
 >
@@ -26,7 +26,7 @@ Monitor Pro 是一款即時系統資源監控工具，直接在 VS Code 狀態�
 ## 0.8 / 0.9 新增內容
 
 - **macOS Apple Silicon（mactop）**：可選的 [mactop](https://github.com/metaspartan/mactop) 後端提供 SoC 層級指標——CPU/GPU/ANE 功率、溫度與 GPU 使用率。首次執行會提示一鍵執行 `brew install mactop`。
-- **GPU 監控**：透過 `nvidia-smi` 支援 NVIDIA GPU，並藉由 mactop 支援 Apple Silicon 整合 GPU——提供使用率、溫度與顯示記憶體（僅 NVIDIA）圖表，以及單卡陣列檢視。
+- **GPU 監控**：Windows 由原生 Go 後端提供整卡使用率與專用顯示記憶體（PDH/DXGI，廠商無關），但不提供溫度；Linux 透過 `nvidia-smi` 支援 NVIDIA GPU，Apple Silicon 透過 mactop 支援整合式 GPU，兩者另提供溫度。提供使用率、溫度與顯示記憶體圖表，以及單卡陣列檢視。
 - **瓦特功率**：Windows 顯示帶符號的電池淨功率，Apple Silicon 顯示 SoC 總功率；0W 虛線參考線與 5 樣本移動平均使讀值更穩定。
 - **每核 CPU 檢視**：CPU 使用率與溫度卡片可切換為依核心排列的網格檢視。
 - 另有一批修正：圖表配色隨主題自適應、macOS 27 電池健康度、關閉最後一個 VS Code 視窗時結束 mactop 等。
@@ -96,7 +96,7 @@ l10n——中文：電量、電池健康度與功率：
 | 磁碟空間       | 關   | `$(database)`                       | `/ 45.2% 120/256 GiB`   |
 | 系統發行版     | 關   | —                                   | `Ubuntu 22.04`          |
 
-> GPU 指標需要配備 `nvidia-smi` 的 NVIDIA 硬體，或使用 mactop 後端的 Apple Silicon；否則自動隱藏。GPU 顯示記憶體一項還需能讀取 VRAM，而 mactop 的整合式 GPU 後端不提供此資料。
+> GPU 指標來自 Windows 的 Go 後端（PDH/DXGI，任何廠商：使用率與專用顯示記憶體，不含溫度）、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 的 mactop 後端；否則自動隱藏。GPU 顯示記憶體一項還需能讀取 VRAM：Windows 後端從 DXGI 讀取，mactop 的整合式 GPU 後端不提供此資料。
 >
 > 沒有交換空間時，交換卡片隱藏，狀態列該項文字為空。
 
@@ -114,7 +114,7 @@ l10n——中文：電量、電池健康度與功率：
 - 副標題：電池健康度、充放電狀態、溫度最低值、頻率範圍
 - 歷史點數可設定（10~500）
 
-GPU 圖表預設啟用，在無 GPU 資料來源（NVIDIA `nvidia-smi` 或 Apple Silicon 上的 mactop 後端）時自動隱藏。單卡陣列檢視僅在有兩張以上 GPU 時顯示。
+GPU 圖表預設啟用，在無 GPU 資料來源（Windows 的 Go 後端、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 上的 mactop 後端）時自動隱藏。單卡陣列檢視僅在有兩張以上 GPU 時顯示。
 
 執行時間、系統發行版與磁碟空間和圖表卡位於同一條序列，不再是固定在圖表下方的獨立區塊：預設排在最後，但可以拖曳到任何位置。只有磁碟空間卡片會繪製進度條（每個掛載點一條），執行時間與系統發行版為純文字。
 

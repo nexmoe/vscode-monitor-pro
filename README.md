@@ -13,7 +13,7 @@ English | [简体中文](./README_zh-cn.md) | [繁體中文](./README_zh-tw.md) 
 
 Monitor Pro is a real-time system resource monitoring tool that works directly in the VS Code status bar and a dedicated Webview panel. The extension was designed from the start for cross-platform monitoring of both local and remote development machines, with complete implementations on local systems, Remote SSH, and WSL.
 
-A **hybrid architecture** gives each platform the most suitable data source: a native Go binary on Windows bypasses PowerShell/WMI overhead, collecting data over 10x faster than `systeminformation`; macOS Apple Silicon machines use [mactop](https://github.com/metaspartan/mactop) (when enabled) for SoC-level metrics (CPU/GPU/ANE power, temperature) via a Prometheus HTTP endpoint; Linux and macOS without mactop use the Node.js (`systeminformation`) data source. Data sources are never switched silently: while mactop is enabled, a failed start stops collection, and switching to the built-in source is an explicit choice offered in the failure notification.
+A **hybrid architecture** gives each platform the most suitable data source: a native Go binary on Windows bypasses PowerShell/WMI overhead, collecting data over 10x faster than `systeminformation`; macOS Apple Silicon machines use [mactop](https://github.com/metaspartan/mactop) (when enabled) for SoC-level metrics (CPU/GPU/ANE power, temperature) via a Prometheus HTTP endpoint; Linux and macOS without mactop use the Node.js (`systeminformation`) data source. On Windows, the same Go backend also reads whole-card GPU utilization and dedicated VRAM through PDH/DXGI, independent of the GPU vendor. Data sources are never switched silently: while mactop is enabled, a failed start stops collection, and switching to the built-in source is an explicit choice offered in the failure notification.
 
 > [!WARNING]
 >
@@ -26,7 +26,7 @@ A **hybrid architecture** gives each platform the most suitable data source: a n
 ## What's new in 0.8 / 0.9
 
 - **macOS Apple Silicon (mactop)**: an optional [mactop](https://github.com/metaspartan/mactop) backend provides SoC-level metrics — CPU/GPU/ANE power, temperature and GPU usage. On first run the extension offers a one-click `brew install mactop`.
-- **GPU monitoring**: NVIDIA GPUs via `nvidia-smi`, plus the integrated Apple Silicon GPU through mactop — usage, temperature and VRAM (NVIDIA only) charts, with a per-GPU array view.
+- **GPU monitoring**: Windows reads whole-card utilization and dedicated VRAM from the native Go backend (PDH/DXGI, any vendor, no temperature); Linux uses NVIDIA `nvidia-smi` and Apple Silicon uses mactop, which also provide temperature. Charts cover usage, temperature and VRAM, with a per-GPU array view.
 - **Power in watts**: Windows shows signed battery net power; Apple Silicon shows total SoC power. A dashed 0W reference line and a 5-sample moving average keep readings stable.
 - **Per-core CPU views**: the CPU usage and temperature cards can switch to a per-core grid.
 - Plus a batch of fixes: theme-aware chart colors, macOS 27 battery health, and mactop shutting down when the last VS Code window closes.
@@ -96,7 +96,7 @@ Discharge and charge chart transition:
 | Disk Space      | off     | `$(database)`                       | `/ 45.2% 120/256 GiB`   |
 | OS Distro       | off     | —                                   | `Ubuntu 22.04`          |
 
-> GPU metrics require NVIDIA hardware with `nvidia-smi`, or Apple Silicon with the mactop backend; they hide automatically otherwise. GPU Memory additionally needs VRAM, which the mactop integrated-GPU backend does not expose.
+> GPU metrics come from the Windows Go backend (PDH/DXGI, any vendor: utilization and dedicated VRAM, no temperature), NVIDIA `nvidia-smi` on Linux, or the mactop backend on Apple Silicon; they hide automatically otherwise. GPU Memory needs VRAM: the Windows backend reads it from DXGI, while the mactop integrated-GPU backend does not expose it.
 >
 > Without swap space the Swap card is hidden and the status bar item is left empty.
 
@@ -114,7 +114,7 @@ Each chart features:
 - Subtitle: battery health, charge/discharge state, temperature min, speed range
 - 10–500 configurable history points
 
-GPU charts are enabled by default and automatically hidden when no GPU data source is available (NVIDIA `nvidia-smi` or the mactop backend on Apple Silicon). The per-GPU array view only appears with more than one GPU.
+GPU charts are enabled by default and automatically hidden when no GPU data source is available (the Windows Go backend, NVIDIA `nvidia-smi` on Linux, or the mactop backend on Apple Silicon). The per-GPU array view only appears with more than one GPU.
 
 Uptime, OS distro, and disk space are cards in the same sequence as the charts, not a separate block pinned below them: they render last by default and can be dragged to any position. Only the disk space card draws a progress bar, one per mount point; uptime and OS distro are plain text.
 

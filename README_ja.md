@@ -13,7 +13,7 @@
 
 Monitor Pro は、VS Code のステータスバーと専用の Webview パネルで動作するリアルタイムシステムリソース監視ツールです。設計当初から、クロスプラットフォームと、ローカルおよびリモート開発マシンのパフォーマンス監視を考慮しており、ローカル環境、Remote SSH、WSL に完全対応しています。
 
-**ハイブリッドアーキテクチャ**を採用し、各プラットフォームに最適なデータソースを使い分けています：Windows ではネイティブ Go バイナリが PowerShell/WMI のオーバーヘッドを回避し、`systeminformation` と比較して **10 倍以上のデータ収集速度**を実現。macOS Apple Silicon マシンでは [mactop](https://github.com/metaspartan/mactop)（有効な場合）を介して Prometheus HTTP エンドポイントから SoC レベルのメトリクス（CPU/GPU/ANE 電力、温度）を取得。Linux および mactop を使わない macOS は Node.js（`systeminformation`）データソースを使用します。データソースが暗黙に切り替わることはありません：mactop が有効な間は、起動に失敗すると収集を停止し、内蔵データソースへの切り替えは失敗通知から明示的に選べます。
+**ハイブリッドアーキテクチャ**を採用し、各プラットフォームに最適なデータソースを使い分けています：Windows ではネイティブ Go バイナリが PowerShell/WMI のオーバーヘッドを回避し、`systeminformation` と比較して **10 倍以上のデータ収集速度**を実現。macOS Apple Silicon マシンでは [mactop](https://github.com/metaspartan/mactop)（有効な場合）を介して Prometheus HTTP エンドポイントから SoC レベルのメトリクス（CPU/GPU/ANE 電力、温度）を取得。Linux および mactop を使わない macOS は Node.js（`systeminformation`）データソースを使用します。Windows では同じ Go バックエンドが PDH/DXGI 経由で GPU 全体の使用率と専用 VRAM も取得します（GPU ベンダーに依存しません）。データソースが暗黙に切り替わることはありません：mactop が有効な間は、起動に失敗すると収集を停止し、内蔵データソースへの切り替えは失敗通知から明示的に選べます。
 
 > [!WARNING]
 >
@@ -26,7 +26,7 @@ Monitor Pro は、VS Code のステータスバーと専用の Webview パネル
 ## 0.8 / 0.9 の新機能
 
 - **macOS Apple Silicon（mactop）**：オプションの [mactop](https://github.com/metaspartan/mactop) バックエンドが、SoC レベルのメトリクス（CPU/GPU/ANE 電力、温度、GPU 使用率）を提供します。初回起動時にワンクリックの `brew install mactop` を提案します。
-- **GPU 監視**：`nvidia-smi` による NVIDIA GPU に加え、mactop 経由で Apple Silicon の統合 GPU にも対応。使用率・温度・VRAM（NVIDIA のみ）のグラフに加え、GPU ごとのカード別ビューを備えます。
+- **GPU 監視**：Windows はネイティブ Go バックエンド（PDH/DXGI、ベンダー非依存）が GPU 全体の使用率と専用 VRAM を提供します（温度は取得しません）。Linux は `nvidia-smi` 経由の NVIDIA GPU、Apple Silicon は mactop 経由の統合 GPU に対応し、こちらは温度も提供します。使用率・温度・VRAM のグラフと GPU ごとのカード別ビューを備えます。
 - **ワット単位の電力**：Windows では符号付きのバッテリー正味電力、Apple Silicon では SoC 総電力を表示。0W の破線ガイドラインと 5 サンプルの移動平均で安定した値を保ちます。
 - **コアごとの CPU ビュー**：CPU 使用率と温度のカードをコアごとのグリッド表示に切り替えられます。
 - そのほか各種修正：テーマ対応のグラフ配色、macOS 27 のバッテリー健全性、最後の VS Code ウィンドウを閉じた際の mactop 終了など。
@@ -96,7 +96,7 @@ l10n——中国語：バッテリー残量、健全度、電力：
 | ディスク容量              | オフ       | `$(database)`                       | `/ 45.2% 120/256 GiB`   |
 | OS ディストリビューション | オフ       | —                                   | `Ubuntu 22.04`          |
 
-> GPU メトリクスには `nvidia-smi` を備えた NVIDIA ハードウェア、または mactop バックエンドを使う Apple Silicon が必要です。どちらもない場合は自動的に非表示になります。GPU メモリは VRAM を読み取れる必要があり、mactop の統合 GPU バックエンドでは公開されません。
+> GPU メトリクスは、Windows の Go バックエンド（PDH/DXGI、任意のベンダー：使用率と専用 VRAM、温度なし）、Linux の NVIDIA `nvidia-smi`、または Apple Silicon の mactop バックエンドから取得します。どれもない場合は自動的に非表示になります。GPU メモリは VRAM を読み取れる必要があり、Windows バックエンドは DXGI から取得しますが、mactop の統合 GPU バックエンドは公開しません。
 >
 > スワップ領域がない場合、スワップカードは非表示になり、ステータスバーの項目は空のテキストになります。
 
@@ -114,7 +114,7 @@ l10n——中国語：バッテリー残量、健全度、電力：
 - サブタイトル：バッテリー健全度、充放電状態、温度最小値、速度範囲
 - 履歴ポイント数を設定可能（10〜500）
 
-GPU グラフはデフォルトで有効で、GPU データソース（NVIDIA の `nvidia-smi`、または Apple Silicon の mactop バックエンド）がないマシンでは自動的に非表示になります。カード別ビューは GPU が複数ある場合のみ表示されます。
+GPU グラフはデフォルトで有効で、GPU データソース（Windows の Go バックエンド、Linux の NVIDIA `nvidia-smi`、または Apple Silicon の mactop バックエンド）がないマシンでは自動的に非表示になります。カード別ビューは GPU が複数ある場合のみ表示されます。
 
 稼働時間、OS ディストリビューション、ディスク容量はグラフのカードと同じ並びに属し、グラフの下に固定された独立したセクションではありません。デフォルトでは最後に表示されますが、任意の位置へドラッグできます。プログレスバーを描画するのはディスク容量のカードだけで（マウントポイントごとに 1 本）、稼働時間と OS ディストリビューションはテキスト表示です。
 

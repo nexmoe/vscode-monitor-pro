@@ -6,6 +6,10 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+### Added
+
+- **GPU metrics on Windows**: the native Go backend reads whole-card GPU utilization and dedicated VRAM through PDH/DXGI for NVIDIA, AMD, and Intel adapters, with no vendor tool or driver SDK. Temperature is not available there, so the GPU Temperature card stays hidden on Windows; Linux keeps using `nvidia-smi` and Apple Silicon keeps using mactop.
+
 ### Changed
 
 - **Memory Used is now Swap**: the status bar entry and Resource Usage card show swap used/total instead of total used memory. The status bar item is still off by default; the card is on by default, drawn in yellow, and hidden when the system has no swap.
