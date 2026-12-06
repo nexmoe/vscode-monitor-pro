@@ -143,22 +143,7 @@ func queryGPUUtilizationPlatform() ([]gpuAdapter, bool) {
 		return nil, true
 	}
 
-	luids := make([]uint64, 0, len(sample.engines)+len(sample.memory))
-	seen := make(map[uint64]bool, cap(luids))
-	for _, engine := range sample.engines {
-		if !seen[engine.LUID] {
-			seen[engine.LUID] = true
-			luids = append(luids, engine.LUID)
-		}
-	}
-	for _, memory := range sample.memory {
-		if !seen[memory.LUID] {
-			seen[memory.LUID] = true
-			luids = append(luids, memory.LUID)
-		}
-	}
-
-	return aggregateGPUAdapters(sample.engines, sample.memory, sample.memoryValid, gpuAdaptersForLUIDs(luids)), true
+	return aggregateGPUAdapters(sample.engines, sample.memory, sample.memoryValid, cachedDXGIAdapters()), true
 }
 
 func sampleGPUCounters() (gpuCounterSample, error) {
@@ -660,38 +645,31 @@ type gpuAdapterCache struct {
 	mu        sync.Mutex
 	fetchedAt time.Time
 	adapters  []gpuAdapterInfo
-	indexed   map[uint64]bool
 }
 
 var dxgiAdapters gpuAdapterCache
 
-// gpuAdaptersForLUIDs caches the DXGI adapter list between samples and rebuilds
-// it when the TTL expires or a LUID appears that the cache does not know yet.
-// A failed enumeration keeps the empty cache for one TTL instead of running
-// once per sample.
-func gpuAdaptersForLUIDs(luids []uint64) []gpuAdapterInfo {
-	cache := &dxgiAdapters
+// cachedDXGIAdapters returns the DXGI adapter list and rebuilds it only when
+// the TTL has expired. The TTL is deliberately the only refresh trigger:
+// counter LUIDs that DXGI never reports (a virtual display driver is the common
+// case) used to force an enumeration on every sample because their LUID could
+// never appear in the cache, which bypassed the TTL entirely. The cost of this
+// throttle is that a newly attached external GPU can take up to
+// dxgiAdapterCacheTTL to appear; that delay is preferable to enumerating DXGI
+// every second forever. A failed enumeration also stays cached for one TTL.
+func cachedDXGIAdapters() []gpuAdapterInfo {
+	return adaptersFromCache(&dxgiAdapters)
+}
+
+func adaptersFromCache(cache *gpuAdapterCache) []gpuAdapterInfo {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 
-	stale := cache.fetchedAt.IsZero() || time.Since(cache.fetchedAt) >= dxgiAdapterCacheTTL
-	unknown := false
-	for _, luid := range luids {
-		if !cache.indexed[luid] {
-			unknown = true
-			break
-		}
-	}
-	if !stale && !(unknown && len(cache.adapters) > 0) {
+	if !cache.fetchedAt.IsZero() && time.Since(cache.fetchedAt) < dxgiAdapterCacheTTL {
 		return cache.adapters
 	}
-
 	cache.adapters = enumerateGPUAdapters()
 	cache.fetchedAt = time.Now()
-	cache.indexed = make(map[uint64]bool, len(cache.adapters))
-	for _, adapter := range cache.adapters {
-		cache.indexed[adapter.LUID] = true
-	}
 	return cache.adapters
 }
 
