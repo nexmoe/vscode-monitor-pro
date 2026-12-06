@@ -23,10 +23,10 @@ Monitor Pro 是一款即時系統資源監控工具，直接在 VS Code 狀態�
 >
 > 背景：資源佔用視圖上線後，大多數指標在專屬面板中顯示效果更好。狀態列只保留最核心的三項指標，避免新使用者初次安裝時狀態列過於擁擠。
 
-## 0.8 / 0.9 新增內容
+## 新增內容
 
 - **macOS Apple Silicon（mactop）**：可選的 [mactop](https://github.com/metaspartan/mactop) 後端提供 SoC 層級指標——CPU/GPU/ANE 功率、溫度與 GPU 使用率。首次執行會提示一鍵執行 `brew install mactop`。
-- **GPU 監控**：Windows 由原生 Go 後端提供整卡使用率與專用顯示記憶體（PDH/DXGI，廠商無關），但不提供溫度；Linux 透過 `nvidia-smi` 支援 NVIDIA GPU，Apple Silicon 透過 mactop 支援整合式 GPU，兩者另提供溫度。提供使用率、溫度與顯示記憶體圖表，以及單卡陣列檢視。
+- **GPU 監控**：Windows 由原生 Go 後端提供整卡使用率與專用顯示記憶體（PDH/DXGI，廠商無關），但不提供溫度；Linux 透過 `nvidia-smi` 支援 NVIDIA GPU，Apple Silicon 透過 mactop 支援整合式 GPU，兩者另提供溫度。提供使用率、溫度與顯示記憶體圖表，以及逐卡陣列檢視。
 - **瓦特功率**：Windows 顯示帶符號的電池淨功率，Apple Silicon 顯示 SoC 總功率；0W 虛線參考線與 5 樣本移動平均使讀值更穩定。
 - **每核 CPU 檢視**：CPU 使用率與溫度卡片可切換為依核心排列的網格檢視。
 - 另有一批修正：圖表配色隨主題自適應、macOS 27 電池健康度、關閉最後一個 VS Code 視窗時結束 mactop 等。
@@ -96,9 +96,11 @@ l10n——中文：電量、電池健康度與功率：
 | 磁碟空間       | 關   | `$(database)`                       | `/ 45.2% 120/256 GiB`   |
 | 系統發行版     | 關   | —                                   | `Ubuntu 22.04`          |
 
-> GPU 指標來自 Windows 的 Go 後端（PDH/DXGI，任何廠商：使用率與專用顯示記憶體，不含溫度）、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 的 mactop 後端；否則自動隱藏。GPU 顯示記憶體一項還需能讀取 VRAM：Windows 後端從 DXGI 讀取，mactop 的整合式 GPU 後端不提供此資料。
+> GPU 指標來自 Windows 的 Go 後端（PDH/DXGI，任何廠商：使用率與專用顯示記憶體，不含溫度）、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 的 mactop 後端；否則自動隱藏。GPU 顯示記憶體的讀數由兩部分組成：容量取自 DXGI，用量取自 PDH 顯示記憶體計數器，任一不可用即隱藏該卡片；mactop 的整合式 GPU 後端不提供 VRAM。
 >
 > 沒有交換空間時，交換卡片隱藏，狀態列該項文字為空。
+>
+> Windows 上，網路速率描述承載系統 IPv4 預設路由的介面；後端只收集該介面：沒有預設路由時回報 0 B/s，不會改用其它網卡；VPN、虛擬網卡或第二張網卡的流量不計入。
 
 ### 資源佔用視圖
 
@@ -110,11 +112,11 @@ l10n——中文：電量、電池健康度與功率：
 - 自適應 Y 軸縮放，目前最大刻度以 `↑` 前置符號標註
 - 折線圖/長條圖一鍵切換，選擇會作為該卡片的預設檢視寫入 `resourceUsage.charts.<id>.view`，且只寫入你改動的那張卡片
 - **拖曳排序**：滑鼠移到卡片標題區域會出現拖曳把手，按住標題區域即可將卡片拖到其他位置；放開後順序會立即寫入使用者設定（`resourceUsage.chartsOrder`），重開面板或重新啟動 VS Code 後仍會保留
-- **單核心/單卡陣列檢視**：CPU 使用率、CPU 溫度、GPU、GPU 溫度、GPU 顯示記憶體卡片可切換為彩色長條網格——每個 CPU 核心（`C0`、`C1`、…）或每張顯示卡（`G0`、`G1`、…）對應一條長條，展示各自的使用率 / 溫度 / 顯示記憶體。將滑鼠游標停在某個 GPU 單元上可查看顯示卡型號（GPU 顯示記憶體檢視還顯示已用/總量）。此檢視不會被儲存：重開面板或修改面板相關設定後，卡片會回到已儲存的折線圖或長條圖；當逐項資料不可用時（例如只有一塊 GPU），卡片會退回折線圖。
-- 副標題：電池健康度、充放電狀態、溫度最低值、頻率範圍
+- **單核心/逐卡陣列檢視**：CPU 使用率、CPU 溫度、GPU、GPU 溫度、GPU 顯示記憶體卡片可切換為彩色長條網格——每個 CPU 核心（`C0`、`C1`、…）或每張顯示卡（`G0`、`G1`、…）對應一條長條，展示各自的使用率 / 溫度 / 顯示記憶體。將滑鼠游標停在某個 GPU 單元上可查看顯示卡型號（GPU 顯示記憶體檢視還顯示已用/總量）。此檢視不會被儲存：重開面板或修改面板相關設定後，卡片會回到已儲存的折線圖或長條圖；當逐項資料不可用時（例如只有一塊 GPU），卡片會退回折線圖。
+- 副標題：電池健康度、充放電狀態、頻率範圍
 - 歷史點數可設定（10~500）
 
-GPU 圖表預設啟用，在無 GPU 資料來源（Windows 的 Go 後端、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 上的 mactop 後端）時自動隱藏。單卡陣列檢視僅在有兩張以上 GPU 時顯示。
+GPU 圖表預設啟用，在無 GPU 資料來源（Windows 的 Go 後端、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 上的 mactop 後端）時自動隱藏。逐卡陣列檢視僅在有兩張以上 GPU 時顯示。
 
 執行時間、系統發行版與磁碟空間和圖表卡位於同一條序列，不再是固定在圖表下方的獨立區塊：預設排在最後，但可以拖曳到任何位置。只有磁碟空間卡片會繪製進度條（每個掛載點一條），執行時間與系統發行版為純文字。
 
@@ -129,8 +131,10 @@ GPU 圖表預設啟用，在無 GPU 資料來源（Windows 的 Go 後端、Linux
 被關閉的指標**不會產生任何查詢**——收集完全由啟用項驅動。底層資料來源呼叫（macOS/Linux 上的 `systeminformation`，Windows 上的 Go 後端）只會取得目前用到的維度：
 
 - 狀態列 `monitor-pro.metrics.*` 開關與 Webview `resourceUsage.charts.*.enabled` 合併為同一份「已啟用集合」。
-- 未使用的 `SI.*` 呼叫、未使用的 Go 收集群組（CPU / 記憶體 / 磁碟 / 網路 / 主機 / 電池）都會被直接跳過，而不是先查詢再過濾。
+- 未使用的 `SI.*` 呼叫、未使用的 Go 收集群組（CPU / 記憶體 / 磁碟 / 網路 / 主機 / 電池 / GPU）都會被直接跳過，而不是先查詢再過濾。
 - 只顯示少數指標時，重新整理一次的開銷可以保持在很低的水平。修改任意開關後，收集會在下一次重新整理時立即調整（熱重載）。
+
+兩處例外：任一視窗啟用 GPU 指標後，Windows 後端會持續取樣直到該處理程序結束；mactop 後端的 `/metrics` 回傳固定的指標集，因此會忽略啟用集合。
 
 ### 電池 / SoC 功率監控
 
@@ -197,8 +201,8 @@ Monitor Pro 以瓦特為單位，支援兩種模式的即時功率監測：
 ## 系統需求
 
 - VS Code 1.104+
-- Windows 10/11（使用原生 Go 後端時所需；其他平台走內建資料來源）
-- macOS 12+ Apple Silicon（可選）：安裝 [mactop](https://github.com/metaspartan/mactop)（v2.1.4+）以取得 SoC 指標（`brew install mactop`）。首次執行時若偵測到缺失，會提示一次是否自動安裝（可透過 `monitor-pro.mactop.enabled` 關閉該提示）。mactop 啟用期間若啟動失敗即停止收集；失敗通知提供一鍵切換到內建資料來源，若不理會安裝提示，指標會一直保持停用，直到安裝 mactop 或關閉該設定
+- Windows 10/11 使用原生 Go 後端；Apple Silicon 預設使用 mactop；Linux 與 Intel Mac 使用內建資料來源
+- macOS 12+ Apple Silicon（可選）：透過 Homebrew 安裝 [mactop](https://github.com/metaspartan/mactop)（v2.1.4+）以取得 SoC 指標（`brew install mactop`）。mactop 缺失且設定處於開啟狀態時，每次啟用都會提示自動安裝：「自動安裝」執行 Homebrew 命令，「關閉」只讓本次工作階段保持停用、下次啟用時再次提示，「不再提示」會寫入 `monitor-pro.mactop.enabled: false`，之後直接使用內建資料來源。mactop 啟用期間若啟動失敗即停止收集，不會回退；失敗通知提供一鍵切換到內建資料來源
 
 ## 開發
 

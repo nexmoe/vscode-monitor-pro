@@ -4,20 +4,24 @@ All notable changes to the "Monitor Pro" extension will be documented in this fi
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
-## [Unreleased]
+## [0.12.0] - 2026-12-07
 
 ### Added
 
-- **GPU metrics on Windows**: the native Go backend reads whole-card GPU utilization and dedicated VRAM through PDH/DXGI for NVIDIA, AMD, and Intel adapters, with no vendor tool or driver SDK. Temperature is not available there, so the GPU Temperature card stays hidden on Windows; Linux keeps using `nvidia-smi` and Apple Silicon keeps using mactop.
+- **GPU metrics on Windows**: the native Go backend reads whole-card GPU utilization and dedicated VRAM through PDH/DXGI for any WDDM adapter (NVIDIA, AMD, Intel), with no vendor tool or driver SDK. The backend has no GPU temperature source on Windows, so the GPU Temperature card stays hidden there; Linux keeps using `nvidia-smi` and Apple Silicon keeps using mactop. Cards are built only from adapters that DXGI enumerates and can name: a counter-only virtual adapter is dropped, an NVIDIA GPU in TCC mode is not listed, and a failed DXGI enumeration hides the GPU cards until it succeeds. The GPU Memory card is hidden when the dedicated-memory counter is unavailable even if DXGI reports a capacity.
 
 ### Changed
 
 - **Memory Used is now Swap**: the status bar entry and Resource Usage card show swap used/total instead of total used memory. The status bar item is still off by default; the card is on by default, drawn in yellow, and hidden when the system has no swap.
 - **Memory Active is now Memory**: the status bar entry and card are renamed; the value is unchanged.
 
+### Fixed
+
+- **Windows network rates follow the default route**: the Go backend now reads the interface that carries the system's IPv4 default route instead of the first enumerated adapter. A machine without a default route reports 0 B/s instead of falling back to another adapter, and traffic on VPN, virtual, or secondary adapters is no longer counted.
+
 ### Breaking Changes
 
-- **Metric settings were renamed without migration**: `memoryActive` becomes `memory` and `memoryUsed` becomes `swap` in `monitor-pro.metrics.*`, `metricsOrder`, `significantDigits`, and `resourceUsage.charts` / `chartsOrder`. Values stored under the old keys are ignored. If you customized `metricsOrder`, add `memory` and `swap`; if you customized `chartsOrder`, the old `memActive` / `memUsed` entries are dropped and the two cards are appended in registry order.
+- **Metric settings were renamed without migration**: the setting keys `memoryActive` / `memoryUsed` become `memory` / `swap` in `monitor-pro.metrics.*`, `metricsOrder`, and `significantDigits`, while the chart ids `memActive` / `memUsed` become `memory` / `swap` in `resourceUsage.charts` and `chartsOrder`. Values stored under the old keys are ignored. If you customized `metricsOrder`, add `memory` and `swap`; if you customized `chartsOrder`, the old `memActive` / `memUsed` entries are dropped and the two cards are appended in registry order.
 
 ## [0.11.0] - 2026-11-01
 
