@@ -199,8 +199,8 @@ const cpuSpeedText = async () => {
 //
 // All three read the shared snapshot GPU card list. Multi-card aggregation:
 // utilization = mean, temperature = max, memory = sum (consistent with the
-// webview charts). An empty card list (no NVIDIA hardware / driver, or a data
-// source without GPU support) yields an empty string so the status entry hides.
+// webview charts). An empty card list (no GPU source on this platform) yields
+// an empty string so the status entry hides.
 
 const gpuText = async () => {
   const sig = getSigDigits("gpu");

@@ -93,10 +93,10 @@ export interface SystemSnapshot {
   /**
    * GPU metrics exposed by the active data source.
    *
-   * cards is the list of GPUs with live (NVIDIA nvidia-smi based) readings.
-   * When a data source cannot provide GPU data (Go backend, mactop, or a
-   * machine without NVIDIA hardware/driver), cards stays empty; the UI hides
-   * all GPU charts/status entries based on this data-presence signal.
+   * cards holds whole-card readings from the Windows Go backend (PDH/DXGI),
+   * nvidia-smi on Linux, or mactop on Apple Silicon. When the active source
+   * cannot provide GPU data, cards stays empty and the UI hides every GPU
+   * chart and status entry through the availability checkers below.
    */
   gpu: {
     cards: GpuCard[];
@@ -132,18 +132,27 @@ export interface SystemSnapshot {
 
 type Listener = (data: SystemSnapshot) => void;
 
-const UNAVAILABLE_CHECKERS: Record<string, (s: SystemSnapshot) => boolean> = {
+// Exported so the availability contract can be tested without starting the
+// polling loop; the webview hides a card exactly when its metric id appears
+// here.
+export const UNAVAILABLE_CHECKERS: Record<
+  string,
+  (s: SystemSnapshot) => boolean
+> = {
   battery: (s) => !s.battery.hasBattery,
   batteryPower: (s) => !s.battery.hasBattery && s.battery.powerRate === 0,
   cpuTemp: (s) => s.cpuTemperature.main <= 0,
   cpuSpeed: (s) => s.cpuCurrentSpeed.avg <= 0,
-  // GPU availability is expressed by data presence: no cards (no NVIDIA
-  // hardware / driver / unsupported data source) hides any GPU metric.
+  // GPU availability is expressed by data presence: no cards (no GPU source on
+  // this platform) hides any GPU metric.
+  gpu: (s) => s.gpu.cards.length === 0,
+  // Windows reports no GPU temperature, so card presence alone would leave a
+  // permanent N/A chart with a flat zero line. The temperature itself has to be
+  // positive, matching how cpuTemp is treated.
+  gpuTemp: (s) => !s.gpu.cards.some((c) => c.temperature > 0),
   // gpuMem additionally needs at least one card exposing VRAM (memTotal > 0):
   // mactop's single Apple Silicon GPU has no VRAM metric and must not show a
   // bogus 0/0.
-  gpu: (s) => s.gpu.cards.length === 0,
-  gpuTemp: (s) => s.gpu.cards.length === 0,
   gpuMem: (s) => !s.gpu.cards.some((c) => c.memTotal > 0),
   // A host without swap space reports 0 total, which would render as a flat
   // 0/0 chart; hide the swap metric and card instead.

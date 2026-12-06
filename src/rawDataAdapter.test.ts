@@ -45,4 +45,51 @@ describe("RawDataAdapter GPU mapping", () => {
     const cards = new RawDataAdapter().toSnapshot(emptyRaw()).gpu.cards;
     assert.deepEqual(cards, []);
   });
+
+  it("contains a malformed GPU payload to the GPU dimension", () => {
+    const raw = emptyRaw();
+    raw.gpu = "not-an-array" as unknown as GoAllResponse["gpu"];
+
+    const snapshot = new RawDataAdapter().toSnapshot(raw);
+
+    assert.deepEqual(snapshot.gpu.cards, []);
+    assert.equal(snapshot.currentLoad, 0);
+  });
+
+  it("sanitizes non-finite and out-of-range GPU numbers", () => {
+    const raw = emptyRaw();
+    raw.gpu = [
+      {
+        model: "",
+        utilization: -50,
+        memUsed: -5,
+        memTotal: Number.NaN,
+      },
+      {
+        model: "Card B",
+        utilization: 1e300,
+        memUsed: Number.NaN,
+        memTotal: Number.POSITIVE_INFINITY,
+      },
+    ];
+
+    const cards = new RawDataAdapter().toSnapshot(raw).gpu.cards;
+
+    assert.deepEqual(cards, [
+      {
+        model: "GPU",
+        utilization: 0,
+        temperature: 0,
+        memUsed: 0,
+        memTotal: 0,
+      },
+      {
+        model: "Card B",
+        utilization: 100,
+        temperature: 0,
+        memUsed: 0,
+        memTotal: 0,
+      },
+    ]);
+  });
 });

@@ -160,15 +160,24 @@ export class RawDataAdapter {
       cpuCurrentSpeed: cpuSpeed,
       cpuTemperature: cpuTemp,
       // Windows collects whole-card GPU metrics in the Go backend. It has no
-      // temperature source, so cards report 0 and the status entry hides itself;
-      // a missing array (older backend) keeps every GPU metric auto-hidden.
+      // temperature source, so cards report 0; gpuTemp is hidden by the
+      // temperature check in systemData's availability map, while the status
+      // bar hides it through its own formatting. Array.isArray keeps a
+      // malformed payload scoped to the GPU dimension instead of failing the
+      // whole snapshot.
       gpu: {
-        cards: (raw.gpu ?? []).map((card) => ({
+        cards: (Array.isArray(raw.gpu) ? raw.gpu : []).map((card) => ({
           model: card.model || "GPU",
-          utilization: card.utilization || 0,
+          utilization: Number.isFinite(card.utilization)
+            ? Math.min(100, Math.max(0, card.utilization))
+            : 0,
           temperature: 0,
-          memTotal: card.memTotal || 0,
-          memUsed: card.memUsed || 0,
+          memTotal: Number.isFinite(card.memTotal)
+            ? Math.max(0, card.memTotal)
+            : 0,
+          memUsed: Number.isFinite(card.memUsed)
+            ? Math.max(0, card.memUsed)
+            : 0,
         })),
       },
       battery: raw.battery?.hasBattery

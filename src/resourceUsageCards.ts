@@ -165,7 +165,7 @@ export const RESOURCE_USAGE_CARDS: readonly ResourceUsageCard[] = [
     defaultColor: "--vscode-terminal-ansiBrightCyan",
   },
   // GPU cards are enabled by default; they appear once the active data source
-  // reports live NVIDIA GPU data (no data -> the webview hides them via
+  // reports live GPU data (no data -> the webview hides them via
   // UNAVAILABLE_CHECKERS). Only the status bar GPU metrics remain opt-in.
   {
     id: "gpu",
