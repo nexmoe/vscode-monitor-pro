@@ -33,14 +33,12 @@ type gpuEngineSample struct {
 	LUID        uint64
 	Phys        uint32
 	Eng         uint32
-	EngType     string
 	Utilization float64
 }
 
 // gpuMemorySample is one instance of the per-adapter dedicated memory counter.
 type gpuMemorySample struct {
 	LUID  uint64
-	Phys  uint32
 	Bytes float64
 }
 
@@ -63,12 +61,14 @@ type gpuAdapterInfo struct {
 // Every field is required, but they are looked up by name so a future field
 // insertion or a reordering cannot silently produce a wrong sample. engtype is
 // the only value that may contain underscores and it is documented as the last
-// field, so the remainder of the name belongs to it. Anything malformed is
-// dropped instead of failing the whole GPU reading.
+// field, so the remainder of the name belongs to it. The text itself is not
+// retained; only its presence and non-emptiness are checked. Anything malformed
+// is dropped instead of failing the whole GPU reading.
 func parseGPUCounterInstance(name string) (gpuEngineSample, bool) {
 	var sample gpuEngineSample
 	fields := strings.Split(name, "_")
 	var havePID, haveLUID, havePhys, haveEng, haveType bool
+	var engType string
 
 	for i := 0; i < len(fields); i++ {
 		switch fields[i] {
@@ -109,7 +109,7 @@ func parseGPUCounterInstance(name string) (gpuEngineSample, bool) {
 			if i+1 >= len(fields) {
 				return sample, false
 			}
-			sample.EngType = strings.Join(fields[i+1:], "_")
+			engType = strings.Join(fields[i+1:], "_")
 			haveType = true
 			// engtype is the tail of the instance name; stop scanning so a
 			// value such as "Video_Decode" is not split into further fields.
@@ -117,7 +117,7 @@ func parseGPUCounterInstance(name string) (gpuEngineSample, bool) {
 		}
 	}
 
-	if !havePID || !haveLUID || !havePhys || !haveEng || !haveType || sample.EngType == "" {
+	if !havePID || !haveLUID || !havePhys || !haveEng || !haveType || engType == "" {
 		return gpuEngineSample{}, false
 	}
 	return sample, true
@@ -127,8 +127,8 @@ func parseGPUCounterInstance(name string) (gpuEngineSample, bool) {
 //
 //	luid_<high>_<low>_phys_<n>
 //
-// The phys component is what makes the instance a per-adapter reading, so an
-// instance without it is treated as malformed rather than guessed.
+// The phys component is no longer part of the sample, but an instance without
+// it is treated as malformed rather than guessed.
 func parseGPUMemoryInstance(name string) (gpuMemorySample, bool) {
 	var sample gpuMemorySample
 	fields := strings.Split(name, "_")
@@ -148,11 +148,9 @@ func parseGPUMemoryInstance(name string) (gpuMemorySample, bool) {
 			haveLUID = true
 			i += 2
 		case "phys":
-			value, ok := parseDecimalField(fields, i)
-			if !ok {
+			if _, ok := parseDecimalField(fields, i); !ok {
 				return sample, false
 			}
-			sample.Phys = value
 			havePhys = true
 			i++
 		}
@@ -201,12 +199,10 @@ func parseHex32(value string) (uint32, bool) {
 // represents the whole adapter. Averaging engines or adapters would understate
 // a card whose 3D engine is saturated while its copy engine idles.
 //
-// The key deliberately excludes EngType. The engine index already identifies
-// the engine within an adapter, so the type text adds no grouping value; if a
-// future instance name appends a field after engtype (e.g.
-// "engtype_3D_session_1"), keying on the parsed text would split one engine
-// into several groups and silently turn a cross-process sum into a per-process
-// maximum.
+// The key deliberately stays at the engine identity: LUID, physical adapter
+// index and engine index. A per-process or per-engine-type component would
+// split one engine into several groups and silently turn a cross-process sum
+// into a per-process maximum.
 //
 // Memory counters are summed per LUID because they are per-phys (and, on the
 // newer counter set, per-part) readings of the same adapter's allocation. The
@@ -326,9 +322,6 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 			adapter.MemUsed = memUsed[luid]
 			adapter.MemTotal = known[luid].VRAM
 		}
-		if adapter.MemUsed < 0 {
-			adapter.MemUsed = 0
-		}
 		// The view renders used/total as a percentage, so driver accounting that
 		// exceeds the DXGI capacity would draw above 100%. A mismatch between
 		// the PDH usage counter and DXGI capacity is the only clue when an
@@ -358,9 +351,7 @@ func logGPUTopology(adapters []gpuAdapterInfo, unmatched int) {
 		if len(adapters) == 0 {
 			// The enumeration itself already logged why it produced nothing;
 			// only the dropped count is new information here.
-			if unmatched > 0 {
-				log.Printf("monitor: dropped %d counter LUID(s) whose adapter DXGI did not enumerate", unmatched)
-			}
+			log.Printf("monitor: dropped %d counter LUID(s) whose adapter DXGI did not enumerate", unmatched)
 			return
 		}
 		var line strings.Builder

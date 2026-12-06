@@ -213,6 +213,8 @@ func setBatteryWatts(v float64) {
 	metricsMu.Unlock()
 }
 
+// setGPUEnabled arms or disarms GPU sampling. Production only arms it; false
+// exists for tests, which reset the shared sampler state between cases.
 func setGPUEnabled(enabled bool) {
 	metricsMu.Lock()
 	gpuEnabled = enabled

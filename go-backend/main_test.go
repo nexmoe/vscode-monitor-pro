@@ -15,12 +15,6 @@ func TestServerStartupAndAPIs(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthCheck)
-	mux.HandleFunc("/api/v1/basic", getBasicMetrics)
-	mux.HandleFunc("/api/v1/cpu", getCPU)
-	mux.HandleFunc("/api/v1/memory", getMemory)
-	mux.HandleFunc("/api/v1/disk", getDisk)
-	mux.HandleFunc("/api/v1/network", getNetwork)
-	mux.HandleFunc("/api/v1/host", getHost)
 	mux.HandleFunc("/api/v1/all", getAll)
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -39,12 +33,6 @@ func TestServerStartupAndAPIs(t *testing.T) {
 		path string
 	}{
 		{"health", "/health"},
-		{"basic", "/api/v1/basic"},
-		{"cpu", "/api/v1/cpu"},
-		{"memory", "/api/v1/memory"},
-		{"disk", "/api/v1/disk"},
-		{"network", "/api/v1/network"},
-		{"host", "/api/v1/host"},
 		{"all", "/api/v1/all"},
 	}
 

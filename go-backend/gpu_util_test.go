@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-func testEngine(luid uint64, phys, eng uint32, engType string, utilization float64) gpuEngineSample {
-	return gpuEngineSample{LUID: luid, Phys: phys, Eng: eng, EngType: engType, Utilization: utilization}
+func testEngine(luid uint64, phys, eng uint32, utilization float64) gpuEngineSample {
+	return gpuEngineSample{LUID: luid, Phys: phys, Eng: eng, Utilization: utilization}
 }
 
-func testMemory(luid uint64, phys uint32, bytes float64) gpuMemorySample {
-	return gpuMemorySample{LUID: luid, Phys: phys, Bytes: bytes}
+func testMemory(luid uint64, bytes float64) gpuMemorySample {
+	return gpuMemorySample{LUID: luid, Bytes: bytes}
 }
 
 func wantAdapter(name string, utilization, memUsed, memTotal float64) gpuAdapter {
@@ -35,31 +35,31 @@ func TestParseGPUCounterInstance(t *testing.T) {
 		{
 			name: "3D engine",
 			in:   "pid_1234_" + luid + "_phys_0_eng_0_engtype_3D",
-			want: gpuEngineSample{LUID: 0xABCD, Phys: 0, Eng: 0, EngType: "3D"},
+			want: gpuEngineSample{LUID: 0xABCD},
 			ok:   true,
 		},
 		{
 			name: "camel case engine type",
 			in:   "pid_42_" + luid + "_phys_1_eng_2_engtype_VideoDecode",
-			want: gpuEngineSample{LUID: 0xABCD, Phys: 1, Eng: 2, EngType: "VideoDecode"},
+			want: gpuEngineSample{LUID: 0xABCD, Phys: 1, Eng: 2},
 			ok:   true,
 		},
 		{
 			name: "engine type containing underscores",
 			in:   "pid_7_" + luid + "_phys_0_eng_1_engtype_My_Custom_Engine",
-			want: gpuEngineSample{LUID: 0xABCD, Phys: 0, Eng: 1, EngType: "My_Custom_Engine"},
+			want: gpuEngineSample{LUID: 0xABCD, Eng: 1},
 			ok:   true,
 		},
 		{
-			name: "numeric suffix after the engine type is part of engtype",
+			name: "numeric suffix after the engine type",
 			in:   "pid_7_" + luid + "_phys_0_eng_1_engtype_Compute_0",
-			want: gpuEngineSample{LUID: 0xABCD, Phys: 0, Eng: 1, EngType: "Compute_0"},
+			want: gpuEngineSample{LUID: 0xABCD, Eng: 1},
 			ok:   true,
 		},
 		{
 			name: "non-zero LUID high part",
 			in:   "pid_7_luid_0x00000012_0x34567890_phys_0_eng_0_engtype_Copy",
-			want: gpuEngineSample{LUID: testLUID(0x12, 0x34567890), EngType: "Copy"},
+			want: gpuEngineSample{LUID: testLUID(0x12, 0x34567890)},
 			ok:   true,
 		},
 		{
@@ -135,19 +135,19 @@ func TestParseGPUMemoryInstance(t *testing.T) {
 		{
 			name: "valid",
 			in:   "luid_0x00000000_0x0000ABCD_phys_0",
-			want: gpuMemorySample{LUID: 0xABCD, Phys: 0},
+			want: gpuMemorySample{LUID: 0xABCD},
 			ok:   true,
 		},
 		{
 			name: "high LUID part",
 			in:   "luid_0x00000012_0x34567890_phys_1",
-			want: gpuMemorySample{LUID: testLUID(0x12, 0x34567890), Phys: 1},
+			want: gpuMemorySample{LUID: testLUID(0x12, 0x34567890)},
 			ok:   true,
 		},
 		{
 			name: "newer counter set adds a part field",
 			in:   "luid_0x00000000_0x0000ABCD_phys_0_part_0",
-			want: gpuMemorySample{LUID: 0xABCD, Phys: 0},
+			want: gpuMemorySample{LUID: 0xABCD},
 			ok:   true,
 		},
 		{
@@ -198,8 +198,8 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "busiest engine represents the adapter instead of the sum",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 60),
-				testEngine(luidA, 0, 1, "Copy", 30),
+				testEngine(luidA, 0, 0, 60),
+				testEngine(luidA, 0, 1, 30),
 			},
 			adapters: []gpuAdapterInfo{adapterA},
 			want:     []gpuAdapter{wantAdapter("Card A", 60, 0, 0)},
@@ -207,27 +207,18 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "same engine across processes is summed",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 30),
-				testEngine(luidA, 0, 0, "3D", 25),
-				testEngine(luidA, 0, 1, "Copy", 10),
+				testEngine(luidA, 0, 0, 30),
+				testEngine(luidA, 0, 0, 25),
+				testEngine(luidA, 0, 1, 10),
 			},
 			adapters: []gpuAdapterInfo{adapterA},
 			want:     []gpuAdapter{wantAdapter("Card A", 55, 0, 0)},
 		},
 		{
-			name: "fields appended after engtype do not split one engine",
-			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 40),
-				testEngine(luidA, 0, 0, "3D_session_1", 40),
-			},
-			adapters: []gpuAdapterInfo{adapterA},
-			want:     []gpuAdapter{wantAdapter("Card A", 80, 0, 0)},
-		},
-		{
 			name: "values above 100 are clamped",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 70),
-				testEngine(luidA, 0, 0, "3D", 60),
+				testEngine(luidA, 0, 0, 70),
+				testEngine(luidA, 0, 0, 60),
 			},
 			adapters: []gpuAdapterInfo{adapterA},
 			want:     []gpuAdapter{wantAdapter("Card A", 100, 0, 0)},
@@ -235,7 +226,7 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "negative values are clamped",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", -5),
+				testEngine(luidA, 0, 0, -5),
 			},
 			adapters: []gpuAdapterInfo{adapterA},
 			want:     []gpuAdapter{wantAdapter("Card A", 0, 0, 0)},
@@ -243,8 +234,8 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "adapters are sorted by LUID and labelled from DXGI",
 			engines: []gpuEngineSample{
-				testEngine(luidB, 0, 0, "3D", 40),
-				testEngine(luidA, 0, 0, "3D", 20),
+				testEngine(luidB, 0, 0, 40),
+				testEngine(luidA, 0, 0, 20),
 			},
 			adapters: []gpuAdapterInfo{adapterB, adapterA},
 			want: []gpuAdapter{
@@ -258,11 +249,11 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			// ghost card this backend must not render.
 			name: "LUID absent from DXGI is dropped",
 			engines: []gpuEngineSample{
-				testEngine(luidB, 0, 0, "3D", 10),
-				testEngine(luidA, 0, 0, "3D", 30),
+				testEngine(luidB, 0, 0, 10),
+				testEngine(luidA, 0, 0, 30),
 			},
 			memory: []gpuMemorySample{
-				testMemory(luidB, 0, 512),
+				testMemory(luidB, 512),
 			},
 			memoryValid: true,
 			adapters:    []gpuAdapterInfo{adapterA},
@@ -271,10 +262,10 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "no DXGI adapters means no cards",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 30),
+				testEngine(luidA, 0, 0, 30),
 			},
 			memory: []gpuMemorySample{
-				testMemory(luidB, 0, 512),
+				testMemory(luidB, 512),
 			},
 			memoryValid: true,
 			want:        nil,
@@ -282,7 +273,7 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "nameless DXGI adapter is not rendered",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 30),
+				testEngine(luidA, 0, 0, 30),
 			},
 			adapters: []gpuAdapterInfo{{LUID: luidA}},
 			want:     nil,
@@ -293,7 +284,7 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			// permanent 0/capacity reading.
 			name: "engine readings without memory must not claim capacity",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 50),
+				testEngine(luidA, 0, 0, 50),
 			},
 			adapters: []gpuAdapterInfo{adapterA},
 			want:     []gpuAdapter{wantAdapter("Card A", 50, 0, 0)},
@@ -301,12 +292,12 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "software adapters are excluded",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 50),
-				testEngine(0, 0, 0, "3D", 90),
+				testEngine(luidA, 0, 0, 50),
+				testEngine(0, 0, 0, 90),
 			},
 			memory: []gpuMemorySample{
-				testMemory(luidA, 0, 1024),
-				testMemory(0, 0, 2048),
+				testMemory(luidA, 1024),
+				testMemory(0, 2048),
 			},
 			memoryValid: true,
 			adapters: []gpuAdapterInfo{
@@ -318,8 +309,8 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "memory is summed per adapter and capped at DXGI capacity",
 			memory: []gpuMemorySample{
-				testMemory(luidA, 0, 3000),
-				testMemory(luidA, 1, 500),
+				testMemory(luidA, 3000),
+				testMemory(luidA, 500),
 			},
 			memoryValid: true,
 			adapters:    []gpuAdapterInfo{{LUID: luidA, Name: "Card A", VRAM: 3200}},
@@ -328,7 +319,7 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "memory-only adapter is kept as idle",
 			memory: []gpuMemorySample{
-				testMemory(luidA, 0, 128),
+				testMemory(luidA, 128),
 			},
 			memoryValid: true,
 			adapters:    []gpuAdapterInfo{{LUID: luidA, Name: "Card A", VRAM: 1024}},
@@ -339,7 +330,7 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			// the capacity stays and the chart legitimately shows 0/total.
 			name: "explicit zero-byte memory instance keeps the capacity",
 			memory: []gpuMemorySample{
-				testMemory(luidA, 0, 0),
+				testMemory(luidA, 0),
 			},
 			memoryValid: true,
 			adapters:    []gpuAdapterInfo{{LUID: luidA, Name: "Card A", VRAM: 1024}},
@@ -350,10 +341,10 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			// produce the same fabricated 0/capacity this feature avoids.
 			name: "negative memory reading is ignored",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 25),
+				testEngine(luidA, 0, 0, 25),
 			},
 			memory: []gpuMemorySample{
-				testMemory(luidB, 0, -1),
+				testMemory(luidB, -1),
 			},
 			memoryValid: true,
 			adapters:    []gpuAdapterInfo{adapterA, adapterB},
@@ -362,11 +353,11 @@ func TestAggregateGPUAdapters(t *testing.T) {
 		{
 			name: "non-finite samples are dropped",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "3D", 40),
-				testEngine(luidA, 0, 1, "Copy", math.NaN()),
+				testEngine(luidA, 0, 0, 40),
+				testEngine(luidA, 0, 1, math.NaN()),
 			},
 			memory: []gpuMemorySample{
-				testMemory(luidA, 0, 1024),
+				testMemory(luidA, 1024),
 			},
 			memoryValid: true,
 			adapters:    []gpuAdapterInfo{adapterA},

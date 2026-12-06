@@ -121,25 +121,20 @@ func ioCountersWithTimeout(timeout time.Duration) map[string]disk.IOCountersStat
 	}
 }
 
-// collectDiskData gathers partition list, per-partition usage and per-device IO counters
-// as one atomic unit. Both /disk and /all need exactly the same three-part disk payload,
-// and they must agree on the edge cases below, so the collection lives in a single place:
-// a scattered re-implementation would silently drift and make the aggregate endpoint
-// disagree with the dedicated one.
-func collectDiskData() ([]disk.PartitionStat, []*disk.UsageStat, map[string]disk.IOCountersStat) {
+// collectDiskData gathers per-partition usage and per-device IO counters as one
+// atomic unit, so a scattered re-implementation cannot drift on the edge cases
+// below.
+func collectDiskData() ([]*disk.UsageStat, map[string]disk.IOCountersStat) {
 	partitions := partitionsWithTimeout(10 * time.Second)
 
-	// Usage errors and zero-capacity filesystems (e.g. squashfs) are dropped, and the
-	// partition is dropped along with them, so `partitions` and `usage` stay index-aligned
-	// for clients that zip the two arrays together.
+	// Usage errors and zero-capacity filesystems (e.g. squashfs) are dropped:
+	// a mount point without a capacity figure has nothing to report.
 	usage := make([]*disk.UsageStat, 0)
-	validParts := make([]disk.PartitionStat, 0, len(partitions))
 	hasRoot := false
 	for _, p := range partitions {
 		u := usageWithTimeout(p.Mountpoint)
 		if u != nil {
 			usage = append(usage, u)
-			validParts = append(validParts, p)
 			if p.Mountpoint == "/" {
 				hasRoot = true
 			}
@@ -156,11 +151,7 @@ func collectDiskData() ([]disk.PartitionStat, []*disk.UsageStat, map[string]disk
 
 	ioCounters := ioCountersWithTimeout(2 * time.Second)
 
-	return validParts, usage, ioCounters
-}
-
-func getBattery(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, Response{Success: true, Data: getBatteryData()})
+	return usage, ioCounters
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -170,72 +161,6 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 func healthCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, Response{Success: true, Data: "ok"})
-}
-
-func getBasicMetrics(w http.ResponseWriter, r *http.Request) {
-	cpuPct := currentCPUPercent()
-	// mem.VirtualMemory returns nil together with its error, so the failure has
-	// to be handled before any field below is read. The sibling handlers keep
-	// the pointer and let it serialise to null, which is safe; this one derefs.
-	vm, err := mem.VirtualMemory()
-	if err != nil || vm == nil {
-		writeJSON(w, Response{Success: false})
-		return
-	}
-
-	writeJSON(w, Response{Success: true, Data: map[string]interface{}{
-		"cpuPercent":   cpuPct,
-		"memPercent":   vm.UsedPercent,
-		"memTotal":     vm.Total,
-		"memUsed":      vm.Used,
-		"memFree":      vm.Free,
-		"memAvailable": vm.Available,
-		"memBuffCache": vm.Buffers + vm.Cached,
-	}})
-}
-
-func getCPU(w http.ResponseWriter, r *http.Request) {
-	info, _ := cpu.Info()
-	info = patchCPUFreq(info)
-	perc := []float64{currentCPUPercent()}
-	times, _ := cpu.Times(true)
-
-	writeJSON(w, Response{Success: true, Data: struct {
-		Info    []cpu.InfoStat  `json:"info"`
-		Percent []float64       `json:"percent"`
-		Times   []cpu.TimesStat `json:"times"`
-	}{
-		Info:    info,
-		Percent: perc,
-		Times:   times,
-	}})
-}
-
-func getMemory(w http.ResponseWriter, r *http.Request) {
-	vmem, _ := mem.VirtualMemory()
-	smem, _ := mem.SwapMemory()
-
-	writeJSON(w, Response{Success: true, Data: struct {
-		Virtual *mem.VirtualMemoryStat `json:"virtual"`
-		Swap    *mem.SwapMemoryStat    `json:"swap"`
-	}{
-		Virtual: vmem,
-		Swap:    smem,
-	}})
-}
-
-func getDisk(w http.ResponseWriter, r *http.Request) {
-	validParts, usage, ioCounters := collectDiskData()
-
-	writeJSON(w, Response{Success: true, Data: struct {
-		Partitions []disk.PartitionStat           `json:"partitions"`
-		Usage      []*disk.UsageStat              `json:"usage"`
-		IOCounters map[string]disk.IOCountersStat `json:"ioCounters"`
-	}{
-		Partitions: validParts,
-		Usage:      usage,
-		IOCounters: ioCounters,
-	}})
 }
 
 // networkCounters asks the platform for the interface that carries the default
@@ -249,29 +174,6 @@ func networkCounters(ctx context.Context) []net.IOCountersStat {
 	return counters
 }
 
-func getNetwork(w http.ResponseWriter, r *http.Request) {
-	counters := networkCounters(r.Context())
-
-	writeJSON(w, Response{Success: true, Data: struct {
-		IOCounters []net.IOCountersStat `json:"ioCounters"`
-	}{
-		IOCounters: counters,
-	}})
-}
-
-func getHost(w http.ResponseWriter, r *http.Request) {
-	info, _ := host.Info()
-	sensorData, _ := sensors.SensorsTemperatures()
-
-	writeJSON(w, Response{Success: true, Data: struct {
-		Info    *host.InfoStat            `json:"info"`
-		Sensors []sensors.TemperatureStat `json:"sensors"`
-	}{
-		Info:    info,
-		Sensors: sensorData,
-	}})
-}
-
 func getAll(w http.ResponseWriter, r *http.Request) {
 	var (
 		mu sync.Mutex
@@ -279,10 +181,8 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 
 		cpuInfo     []cpu.InfoStat
 		cpuPerc     []float64
-		cpuTimes    []cpu.TimesStat
 		vmem        *mem.VirtualMemoryStat
 		smem        *mem.SwapMemoryStat
-		parts       []disk.PartitionStat
 		usage       []*disk.UsageStat
 		ioCounters  map[string]disk.IOCountersStat
 		netCounters []net.IOCountersStat
@@ -322,12 +222,10 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 			info, _ := cpu.InfoWithContext(ctx)
 			info = patchCPUFreq(info)
 			perc := []float64{currentCPUPercent()}
-			times, _ := cpu.TimesWithContext(ctx, true)
 
 			mu.Lock()
 			cpuInfo = info
 			cpuPerc = perc
-			cpuTimes = times
 			mu.Unlock()
 		}()
 	}
@@ -356,10 +254,9 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer wg.Done()
 
-			diskParts, diskUsage, diskIO := collectDiskData()
+			diskUsage, diskIO := collectDiskData()
 
 			mu.Lock()
-			parts = diskParts
 			usage = diskUsage
 			ioCounters = diskIO
 			mu.Unlock()
@@ -424,11 +321,10 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 		GPU     []gpuAdapter `json:"gpu"`
 	}{
 		CPU: struct {
-			Info    []cpu.InfoStat  `json:"info"`
-			Percent []float64       `json:"percent"`
-			Times   []cpu.TimesStat `json:"times"`
+			Info    []cpu.InfoStat `json:"info"`
+			Percent []float64      `json:"percent"`
 		}{
-			Info: cpuInfo, Percent: cpuPerc, Times: cpuTimes,
+			Info: cpuInfo, Percent: cpuPerc,
 		},
 		Memory: struct {
 			Virtual *mem.VirtualMemoryStat `json:"virtual"`
@@ -437,11 +333,10 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 			Virtual: vmem, Swap: smem,
 		},
 		Disk: struct {
-			Partitions []disk.PartitionStat           `json:"partitions"`
 			Usage      []*disk.UsageStat              `json:"usage"`
 			IOCounters map[string]disk.IOCountersStat `json:"ioCounters"`
 		}{
-			Partitions: parts, Usage: usage, IOCounters: ioCounters,
+			Usage: usage, IOCounters: ioCounters,
 		},
 		Network: struct {
 			IOCounters []net.IOCountersStat `json:"ioCounters"`
