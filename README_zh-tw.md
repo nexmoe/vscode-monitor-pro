@@ -13,7 +13,7 @@
 
 Monitor Pro 是一款即時系統資源監控工具，直接在 VS Code 狀態列和專屬 Webview 面板中呈現。本擴充套件在設計之初就考慮了跨平台與遠端開發機效能監控的需求，在本機系統、Remote SSH、WSL 上均有完整的實作。
 
-採用**混合架構**：Windows 上使用原生 Go 二進位，繞開 PowerShell/WMI 的開銷，收集速度相較於 `systeminformation` **提升 10 倍以上**；macOS Apple Silicon 機器使用 [mactop](https://github.com/metaspartan/mactop)（若已啟用）透過 Prometheus HTTP 端點取得 SoC 層級指標（CPU/GPU/ANE 功率、溫度）；Linux 和未啟用 mactop 的 macOS 使用 Node.js (`systeminformation`) 資料來源。Windows 上同一個 Go 後端還透過 PDH/DXGI 讀取整卡 GPU 使用率與專用顯示記憶體，不依賴 GPU 廠商。資料來源絕不會自動切換：mactop 啟用期間若啟動失敗即停止收集，改用內建資料來源是失敗通知裡提供的顯式選項。
+採用**混合架構**：Windows 上使用原生 Go 二進位，繞開 PowerShell/WMI 的開銷，收集速度相較於 `systeminformation` **提升 10 倍以上**；macOS Apple Silicon 機器使用 [mactop](https://github.com/metaspartan/mactop)（若已啟用）透過 Prometheus HTTP 端點取得 SoC 層級指標（CPU/GPU/ANE 功率、溫度）；Linux 和未啟用 mactop 的 macOS 使用 Node.js (`systeminformation`) 資料來源。Windows 上同一個後端還讀取整卡 GPU 使用率與專用顯示記憶體，無需安裝廠商工具。資料來源絕不會自動切換：mactop 啟用期間若啟動失敗即停止收集，改用內建資料來源是失敗通知裡提供的顯式選項。
 
 > [!WARNING]
 >
@@ -26,7 +26,7 @@ Monitor Pro 是一款即時系統資源監控工具，直接在 VS Code 狀態�
 ## 新增內容
 
 - **macOS Apple Silicon（mactop）**：可選的 [mactop](https://github.com/metaspartan/mactop) 後端提供 SoC 層級指標——CPU/GPU/ANE 功率、溫度與 GPU 使用率。首次執行會提示一鍵執行 `brew install mactop`。
-- **GPU 監控**：Windows 由原生 Go 後端提供整卡使用率與專用顯示記憶體（PDH/DXGI，廠商無關），但不提供溫度；Linux 透過 `nvidia-smi` 支援 NVIDIA GPU，Apple Silicon 透過 mactop 支援整合式 GPU，兩者另提供溫度。提供使用率、溫度與顯示記憶體圖表，以及逐卡陣列檢視。
+- **GPU 監控**：Windows 由原生 Go 後端提供整卡使用率與專用顯示記憶體，任何廠商的顯示卡都支援，但不提供溫度；Linux 透過 `nvidia-smi` 支援 NVIDIA GPU，Apple Silicon 透過 mactop 支援整合式 GPU，兩者另提供溫度。提供使用率、溫度與顯示記憶體圖表，以及逐卡陣列檢視。
 - **瓦特功率**：Windows 顯示帶符號的電池淨功率，Apple Silicon 顯示 SoC 總功率；0W 虛線參考線與 5 樣本移動平均使讀值更穩定。
 - **每核 CPU 檢視**：CPU 使用率與溫度卡片可切換為依核心排列的網格檢視。
 - 另有一批修正：圖表配色隨主題自適應、macOS 27 電池健康度、關閉最後一個 VS Code 視窗時結束 mactop 等。
@@ -96,11 +96,11 @@ l10n——中文：電量、電池健康度與功率：
 | 磁碟空間       | 關   | `$(database)`                       | `/ 45.2% 120/256 GiB`   |
 | 系統發行版     | 關   | —                                   | `Ubuntu 22.04`          |
 
-> GPU 指標來自 Windows 的 Go 後端（PDH/DXGI，任何廠商：使用率與專用顯示記憶體，不含溫度）、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 的 mactop 後端；否則自動隱藏。GPU 顯示記憶體的讀數由兩部分組成：容量取自 DXGI，用量取自 PDH 顯示記憶體計數器，任一不可用即隱藏該卡片；mactop 的整合式 GPU 後端不提供 VRAM。
+> GPU 指標來自 Windows 的 Go 後端（任何廠商：使用率與專用顯示記憶體，不含溫度）、Linux 的 NVIDIA `nvidia-smi`，或 Apple Silicon 的 mactop 後端；否則自動隱藏。GPU 顯示記憶體卡片需要能讀到專用顯示記憶體用量：Windows 與 Linux 可以提供，mactop 的整合式 GPU 不提供；讀不到時該卡片自動隱藏。
 >
 > 沒有交換空間時，交換卡片隱藏，狀態列該項文字為空。
 >
-> Windows 上，網路速率描述承載系統 IPv4 預設路由的介面；後端只收集該介面：沒有預設路由時回報 0 B/s，不會改用其它網卡；VPN、虛擬網卡或第二張網卡的流量不計入。
+> Windows 上只統計系統預設使用的那個網路連線（IPv4）：沒有預設連線時顯示 0 B/s，不會改用其它網卡；VPN、虛擬網卡與第二張網卡的流量不計入。
 
 ### 資源佔用視圖
 
@@ -134,7 +134,7 @@ GPU 圖表預設啟用，在無 GPU 資料來源（Windows 的 Go 後端、Linux
 - 未使用的 `SI.*` 呼叫、未使用的 Go 收集群組（CPU / 記憶體 / 磁碟 / 網路 / 主機 / 電池 / GPU）都會被直接跳過，而不是先查詢再過濾。
 - 只顯示少數指標時，重新整理一次的開銷可以保持在很低的水平。修改任意開關後，收集會在下一次重新整理時立即調整（熱重載）。
 
-兩處例外：任一視窗啟用 GPU 指標後，Windows 後端會持續取樣直到該處理程序結束；mactop 後端的 `/metrics` 回傳固定的指標集，因此會忽略啟用集合。
+兩處例外：任一視窗啟用 GPU 指標後，Windows 後端會持續取樣直到該處理程序結束；mactop 只提供固定的指標集，因此不會按需查詢。
 
 ### 電池 / SoC 功率監控
 

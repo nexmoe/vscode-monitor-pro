@@ -13,7 +13,7 @@ English | [简体中文](./README_zh-cn.md) | [繁體中文](./README_zh-tw.md) 
 
 Monitor Pro is a real-time system resource monitoring tool that works directly in the VS Code status bar and a dedicated Webview panel. The extension was designed from the start for cross-platform monitoring of both local and remote development machines, with complete implementations on local systems, Remote SSH, and WSL.
 
-A **hybrid architecture** gives each platform the most suitable data source: a native Go binary on Windows bypasses PowerShell/WMI overhead, collecting data over 10x faster than `systeminformation`; macOS Apple Silicon machines use [mactop](https://github.com/metaspartan/mactop) (when enabled) for SoC-level metrics (CPU/GPU/ANE power, temperature) via a Prometheus HTTP endpoint; Linux and macOS without mactop use the Node.js (`systeminformation`) data source. On Windows, the same Go backend also reads whole-card GPU utilization and dedicated VRAM through PDH/DXGI, independent of the GPU vendor. Data sources are never switched silently: while mactop is enabled, a failed start stops collection, and switching to the built-in source is an explicit choice offered in the failure notification.
+A **hybrid architecture** gives each platform the most suitable data source: a native Go binary on Windows bypasses PowerShell/WMI overhead, collecting data over 10x faster than `systeminformation`; macOS Apple Silicon machines use [mactop](https://github.com/metaspartan/mactop) (when enabled) for SoC-level metrics (CPU/GPU/ANE power, temperature) via a Prometheus HTTP endpoint; Linux and macOS without mactop use the Node.js (`systeminformation`) data source. On Windows, the same backend also reads whole-card GPU utilization and dedicated VRAM, so no vendor tool is needed. Data sources are never switched silently: while mactop is enabled, a failed start stops collection, and switching to the built-in source is an explicit choice offered in the failure notification.
 
 > [!WARNING]
 >
@@ -26,7 +26,7 @@ A **hybrid architecture** gives each platform the most suitable data source: a n
 ## What's new
 
 - **macOS Apple Silicon (mactop)**: an optional [mactop](https://github.com/metaspartan/mactop) backend provides SoC-level metrics — CPU/GPU/ANE power, temperature and GPU usage. On first run the extension offers a one-click `brew install mactop`.
-- **GPU monitoring**: Windows reads whole-card utilization and dedicated VRAM from the native Go backend (PDH/DXGI, any vendor, no temperature); Linux uses NVIDIA `nvidia-smi` and Apple Silicon uses mactop, which also provide temperature. Charts cover usage, temperature and VRAM, with a per-GPU array view.
+- **GPU monitoring**: Windows reads whole-card utilization and dedicated VRAM from the native Go backend for cards from any vendor, but reports no temperature; Linux uses NVIDIA `nvidia-smi` and Apple Silicon uses mactop, which also provide temperature. Charts cover usage, temperature and VRAM, with a per-GPU array view.
 - **Power in watts**: Windows shows signed battery net power; Apple Silicon shows total SoC power. A dashed 0W reference line and a 5-sample moving average keep readings stable.
 - **Per-core CPU views**: the CPU usage and temperature cards can switch to a per-core grid.
 - Plus a batch of fixes: theme-aware chart colors, macOS 27 battery health, and mactop shutting down when the last VS Code window closes.
@@ -96,11 +96,11 @@ Discharge and charge chart transition:
 | Disk Space      | off     | `$(database)`                       | `/ 45.2% 120/256 GiB`   |
 | OS Distro       | off     | —                                   | `Ubuntu 22.04`          |
 
-> GPU metrics come from the Windows Go backend (PDH/DXGI, any vendor: utilization and dedicated VRAM, no temperature), NVIDIA `nvidia-smi` on Linux, or the mactop backend on Apple Silicon; they hide automatically otherwise. GPU Memory needs both halves of the reading: the Windows backend takes the capacity from DXGI and the usage from the PDH memory counters, and the card stays hidden when either one is unavailable; the mactop integrated-GPU backend exposes no VRAM at all.
+> GPU metrics come from the Windows Go backend (any vendor: utilization and dedicated VRAM, no temperature), NVIDIA `nvidia-smi` on Linux, or the mactop backend on Apple Silicon; they hide automatically otherwise. The GPU Memory card needs dedicated VRAM readings, which Windows and Linux can provide but the integrated GPU behind mactop cannot; when the reading is unavailable, the card hides automatically.
 >
 > Without swap space the Swap card is hidden and the status bar item is left empty.
 >
-> On Windows, network rates describe the interface that carries the system's IPv4 default route; the backend samples only that interface: with no default route the rate is 0 B/s instead of another adapter's, and traffic on VPN, virtual, or secondary adapters is not counted.
+> On Windows, network rates cover only the network connection Windows uses by default (IPv4); with no default connection the rate is 0 B/s rather than another adapter's, and traffic on VPN, virtual, or secondary adapters is not counted.
 
 ### Resource Usage Webview
 
@@ -134,7 +134,7 @@ Disabled metrics are **never queried** — collection is driven entirely by what
 - Unused `SI.*` calls and unused Go collection groups (CPU / Memory / Disk / Network / Host / Battery / GPU) are skipped entirely, not fetched-and-filtered.
 - This keeps the refresh cycle lightweight when only a few metrics are shown. Changing any toggle makes collection adapt on the next tick via hot-reload.
 
-Two exceptions: once any window enables a GPU metric, the Windows backend keeps sampling it until the process exits; and the mactop backend ignores the enabled set because its `/metrics` endpoint returns a fixed metric set.
+Two exceptions: once any window enables a GPU metric, the Windows backend keeps sampling it until the process exits; and mactop always reports the same fixed set of metrics, so it does not follow the enabled set.
 
 ### Battery / SoC Power Monitoring
 

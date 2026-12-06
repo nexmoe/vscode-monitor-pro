@@ -8,7 +8,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ### Added
 
-- **GPU metrics on Windows**: the native Go backend reads whole-card GPU utilization and dedicated VRAM through PDH/DXGI for any WDDM adapter (NVIDIA, AMD, Intel), with no vendor tool or driver SDK. The backend has no GPU temperature source on Windows, so the GPU Temperature card stays hidden there; Linux keeps using `nvidia-smi` and Apple Silicon keeps using mactop. Cards are built only from adapters that DXGI enumerates and can name: a counter-only virtual adapter is dropped, an NVIDIA GPU in TCC mode is not listed, and a failed DXGI enumeration hides the GPU cards until it succeeds. The GPU Memory card is hidden when the dedicated-memory counter is unavailable even if DXGI reports a capacity.
+- **GPU metrics on Windows**: the native Go backend now reports whole-card GPU utilization and dedicated VRAM for cards from any vendor, and no vendor tool needs to be installed. Windows has no GPU temperature source, so the GPU Temperature card stays hidden there; Linux keeps using `nvidia-smi` and Apple Silicon keeps using mactop. Only cards whose model the system can identify are listed: virtual display adapters and some NVIDIA cards in compute-only mode do not appear.
 
 ### Changed
 
@@ -17,7 +17,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ### Fixed
 
-- **Windows network rates follow the default route**: the Go backend now reads the interface that carries the system's IPv4 default route instead of the first enumerated adapter. A machine without a default route reports 0 B/s instead of falling back to another adapter, and traffic on VPN, virtual, or secondary adapters is no longer counted.
+- **Windows network rates follow the default connection**: the Go backend now measures the network connection Windows uses by default (IPv4) instead of the first adapter it finds. A machine without a default connection reports 0 B/s instead of falling back to another adapter, and traffic on VPN, virtual, or secondary adapters is no longer counted.
 
 ### Breaking Changes
 
