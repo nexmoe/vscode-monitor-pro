@@ -238,8 +238,19 @@ func getDisk(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
+// networkCounters asks the platform for the interface that carries the default
+// route. The gopsutil enumeration remains for non-Windows builds, which exist
+// for tests and local runs; the shipped backend is Windows-only.
+func networkCounters(ctx context.Context) []net.IOCountersStat {
+	if counters, ok := defaultRouteInterfaceCounters(); ok {
+		return counters
+	}
+	counters, _ := net.IOCountersWithContext(ctx, true)
+	return counters
+}
+
 func getNetwork(w http.ResponseWriter, r *http.Request) {
-	counters, _ := net.IOCounters(true)
+	counters := networkCounters(r.Context())
 
 	writeJSON(w, Response{Success: true, Data: struct {
 		IOCounters []net.IOCountersStat `json:"ioCounters"`
@@ -363,7 +374,7 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 
-			counters, _ := net.IOCountersWithContext(ctx, true)
+			counters := networkCounters(ctx)
 
 			mu.Lock()
 			netCounters = counters

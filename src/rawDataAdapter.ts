@@ -13,12 +13,6 @@ interface PrevRaw {
   ts: number;
 }
 
-function pickNonLoopback(
-  interfaces: GoNetIOCountersStat[],
-): GoNetIOCountersStat | undefined {
-  return interfaces.find((n) => n.name !== "lo");
-}
-
 function pickPhysicalDisk(
   counters: Record<string, GoDiskIOCountersStat>,
 ): GoDiskIOCountersStat | undefined {
@@ -35,10 +29,13 @@ export class RawDataAdapter {
     const netIfaces = raw.network.ioCounters || [];
     const diskCounters = raw.disk.ioCounters || {};
 
-    const net = pickNonLoopback(netIfaces);
+    // The backend reports only the interface carrying the system's default
+    // route, so the first entry is that interface; an empty list means there is
+    // no default route and the rates stay at zero.
+    const net = netIfaces[0];
     const firstDisk = pickPhysicalDisk(diskCounters);
 
-    const netRates = this.computeNetRates(netIfaces, prev, now);
+    const netRates = this.computeNetRates(net, prev, now);
     const diskRates = this.computeDiskRates(diskCounters, prev, now);
 
     this.prev = {
@@ -245,11 +242,10 @@ export class RawDataAdapter {
   }
 
   private computeNetRates(
-    current: GoNetIOCountersStat[],
+    net: GoNetIOCountersStat | undefined,
     prev: PrevRaw | null,
     now: number,
   ): { rxSec: number; txSec: number } {
-    const net = pickNonLoopback(current);
     if (!net || !prev) {
       return { rxSec: 0, txSec: 0 };
     }
