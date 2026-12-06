@@ -25,6 +25,8 @@ export interface GoAllResponse {
 /**
  * Whole-card GPU reading collected by the Windows backend. temperature is
  * absent because PDH carries no thermal data; the adapter layer fills it with 0.
+ * memTotal is 0 when the backend had no dedicated-memory reading for that
+ * frame, which keeps gpuMem hidden instead of showing a fabricated 0/capacity.
  */
 export interface GoGPUAdapter {
   model: string;
