@@ -253,15 +253,39 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			},
 		},
 		{
-			name: "unidentified adapters get stable fallback names",
+			// A LUID with engine and memory counters but no DXGI adapter has no
+			// name and no capacity. Publishing it would recreate the numbered
+			// ghost card this backend must not render.
+			name: "LUID absent from DXGI is dropped",
 			engines: []gpuEngineSample{
 				testEngine(luidB, 0, 0, "3D", 10),
 				testEngine(luidA, 0, 0, "3D", 30),
 			},
-			want: []gpuAdapter{
-				{Name: "GPU 0", Utilization: 30},
-				{Name: "GPU 1", Utilization: 10},
+			memory: []gpuMemorySample{
+				testMemory(luidB, 0, 512),
 			},
+			memoryValid: true,
+			adapters:    []gpuAdapterInfo{adapterA},
+			want:        []gpuAdapter{wantAdapter("Card A", 30, 0, 0)},
+		},
+		{
+			name: "no DXGI adapters means no cards",
+			engines: []gpuEngineSample{
+				testEngine(luidA, 0, 0, "3D", 30),
+			},
+			memory: []gpuMemorySample{
+				testMemory(luidB, 0, 512),
+			},
+			memoryValid: true,
+			want:        nil,
+		},
+		{
+			name: "nameless DXGI adapter is not rendered",
+			engines: []gpuEngineSample{
+				testEngine(luidA, 0, 0, "3D", 30),
+			},
+			adapters: []gpuAdapterInfo{{LUID: luidA}},
+			want:     nil,
 		},
 		{
 			// The engine half of the GPU feature is healthy but the memory

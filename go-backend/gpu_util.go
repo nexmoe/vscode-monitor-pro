@@ -46,10 +46,13 @@ type gpuMemorySample struct {
 
 // gpuAdapterInfo is the DXGI view of an adapter. It is only used to label the
 // LUIDs found in the counters and to expose the dedicated VRAM capacity.
+// Flags is kept verbatim so the first-sample diagnostic can show why an
+// adapter was filtered or kept instead of decoding a derived boolean.
 type gpuAdapterInfo struct {
 	LUID     uint64
 	Name     string
 	VRAM     float64
+	Flags    uint32
 	Software bool
 }
 
@@ -210,6 +213,16 @@ func parseHex32(value string) (uint32, bool) {
 // memoryValid flag distinguishes "read zero bytes" from "no memory reading at
 // all": only a valid frame may expose capacity, and only adapters with an
 // actual instance may claim a zero usage.
+//
+// Only LUIDs that DXGI enumerated become cards. The counter instance set also
+// contains LUIDs that expose GPU counters without being DXGI adapters (a
+// virtual display driver is one example); such a LUID has no name and no
+// capacity, so publishing it would render a card that cannot be described or
+// measured. Dropping those samples is also why a failed DXGI enumeration
+// leaves the panel without GPU cards instead of numbered placeholders. An
+// NVIDIA GPU in TCC mode is not enumerated by DXGI and therefore does not
+// appear here either; that is the accepted cost of showing only adapters that
+// can be named and measured, not an oversight.
 func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, memoryValid bool, adapters []gpuAdapterInfo) []gpuAdapter {
 	known := make(map[uint64]gpuAdapterInfo, len(adapters))
 	software := make(map[uint64]bool, len(adapters))
@@ -218,12 +231,30 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 			software[adapter.LUID] = true
 			continue
 		}
+		if adapter.Name == "" {
+			// Without a name the card cannot be rendered, so it is treated
+			// like an adapter DXGI never reported.
+			continue
+		}
 		known[adapter.LUID] = adapter
+	}
+
+	// unmatched counts the distinct counter LUIDs that DXGI did not report.
+	// Software adapters are excluded by design, so they are not counted here.
+	unmatched := make(map[uint64]bool)
+	dropped := func(luid uint64) bool {
+		if _, ok := known[luid]; ok {
+			return false
+		}
+		if !software[luid] {
+			unmatched[luid] = true
+		}
+		return true
 	}
 
 	engineTotals := make(map[gpuEngineKey]float64, len(engines))
 	for _, engine := range engines {
-		if software[engine.LUID] || !isFinite(engine.Utilization) {
+		if dropped(engine.LUID) || !isFinite(engine.Utilization) {
 			continue
 		}
 		engineTotals[gpuEngineKey{
@@ -248,7 +279,7 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 	for _, sample := range memory {
 		// A negative byte count is not a reading at all; skipping it hides the
 		// capacity instead of turning the garbage into a zero usage figure.
-		if software[sample.LUID] || !isFinite(sample.Bytes) || sample.Bytes < 0 {
+		if dropped(sample.LUID) || !isFinite(sample.Bytes) || sample.Bytes < 0 {
 			continue
 		}
 		// An instance with zero bytes is a real "nothing allocated" reading and
@@ -259,9 +290,11 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 		}
 	}
 
+	logGPUTopology(adapters, len(unmatched))
+
 	// The union matters: an idle adapter may have no engine instances while its
 	// memory instances still exist, and dropping it would make the card list
-	// flicker between samples.
+	// flicker between samples. Both sets already contain only DXGI adapters.
 	present := make(map[uint64]bool, len(busiest)+len(memSeen))
 	for luid := range busiest {
 		present[luid] = true
@@ -280,11 +313,11 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 		luids = append(luids, luid)
 	}
 	// Stable order keeps the per-card array view from reshuffling between
-	// samples and makes the fallback names below deterministic.
+	// samples.
 	sort.Slice(luids, func(i, j int) bool { return luids[i] < luids[j] })
 
 	result := make([]gpuAdapter, 0, len(luids))
-	for index, luid := range luids {
+	for _, luid := range luids {
 		adapter := gpuAdapter{
 			Name:        known[luid].Name,
 			Utilization: clampPercent(busiest[luid]),
@@ -292,11 +325,6 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 		if memoryValid && memSeen[luid] {
 			adapter.MemUsed = memUsed[luid]
 			adapter.MemTotal = known[luid].VRAM
-		}
-		if adapter.Name == "" {
-			// DXGI is best effort; unidentified adapters still deserve a stable
-			// label instead of an empty one.
-			adapter.Name = fmt.Sprintf("GPU %d", index)
 		}
 		if adapter.MemUsed < 0 {
 			adapter.MemUsed = 0
@@ -317,13 +345,52 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 	return result
 }
 
+// logGPUTopology records what DXGI reported on the first usable sample.
+// Counter LUIDs without a DXGI adapter used to become numbered cards; now they
+// are dropped silently, so this line keeps the evidence (which adapters DXGI
+// reported, and how many counter LUIDs it did not cover) needed to explain a
+// surprising card list later without guessing.
+func logGPUTopology(adapters []gpuAdapterInfo, unmatched int) {
+	if len(adapters) == 0 && unmatched == 0 {
+		return
+	}
+	gpuTopologyLogged.Do(func() {
+		if len(adapters) == 0 {
+			// The enumeration itself already logged why it produced nothing;
+			// only the dropped count is new information here.
+			if unmatched > 0 {
+				log.Printf("monitor: dropped %d counter LUID(s) whose adapter DXGI did not enumerate", unmatched)
+			}
+			return
+		}
+		var line strings.Builder
+		fmt.Fprintf(&line, "monitor: DXGI enumerated %d adapter(s)", len(adapters))
+		if unmatched > 0 {
+			fmt.Fprintf(&line, "; dropped %d counter LUID(s) absent from DXGI", unmatched)
+		}
+		line.WriteString(":")
+		for _, adapter := range adapters {
+			fmt.Fprintf(&line, "\nmonitor:   %q luid=0x%08X:0x%08X flags=0x%X dedicatedVRAMMiB=%.0f",
+				adapter.Name,
+				uint32(adapter.LUID>>32),
+				uint32(adapter.LUID),
+				adapter.Flags,
+				adapter.VRAM/(1024*1024))
+		}
+		log.Print(line.String())
+	})
+}
+
 type gpuEngineKey struct {
 	LUID uint64
 	Phys uint32
 	Eng  uint32
 }
 
-var gpuMemoryClampLogged sync.Map
+var (
+	gpuMemoryClampLogged sync.Map
+	gpuTopologyLogged    sync.Once
+)
 
 func clampPercent(value float64) float64 {
 	if value < 0 {

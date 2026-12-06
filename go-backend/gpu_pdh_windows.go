@@ -632,13 +632,27 @@ var iidIDXGIFactory1 = dxgiGUID{
 	Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87},
 }
 
-var dxgiFailureLogged sync.Once
+var (
+	dxgiFailureLogged sync.Once
+	dxgiEmptyLogged   sync.Once
+)
 
 // noteDXGIFailure keeps a permanently broken DXGI from writing a line on every
-// re-enumeration.
+// re-enumeration. The consequence is part of the message because a failed
+// enumeration now hides every GPU card instead of falling back to numbered
+// names.
 func noteDXGIFailure(format string, args ...interface{}) {
 	dxgiFailureLogged.Do(func() {
-		log.Printf(format, args...)
+		log.Printf(format+"; GPU cards stay hidden until DXGI enumeration succeeds", args...)
+	})
+}
+
+// noteDXGIEmpty covers the other empty result: enumeration worked but reported
+// no adapter. Cards are built only from named DXGI adapters, so the panel keeps
+// hiding the GPU metrics until an adapter appears.
+func noteDXGIEmpty() {
+	dxgiEmptyLogged.Do(func() {
+		log.Printf("monitor: DXGI enumerated no adapters; GPU cards stay hidden")
 	})
 }
 
@@ -682,8 +696,8 @@ func gpuAdaptersForLUIDs(luids []uint64) []gpuAdapterInfo {
 }
 
 // enumerateGPUAdapters supplies names and dedicated VRAM for the LUIDs in the
-// counter instance names. Any failure is non-fatal: the caller falls back to
-// numbered names and zero capacity, which keeps utilization working.
+// counter instance names. Any failure is non-fatal: the caller publishes no GPU
+// cards, and counter sampling keeps running in case DXGI recovers.
 func enumerateGPUAdapters() (adapters []gpuAdapterInfo) {
 	defer func() {
 		// Raw COM calls cannot return errors for a corrupted vtable; a panic
@@ -733,8 +747,14 @@ func enumerateGPUAdapters() (adapters []gpuAdapterInfo) {
 			LUID:     uint64(uint32(desc.AdapterLuid.HighPart))<<32 | uint64(desc.AdapterLuid.LowPart),
 			Name:     name,
 			VRAM:     float64(desc.DedicatedVideoMemory),
+			Flags:    desc.Flags,
 			Software: software,
 		})
+	}
+	// Only the normal end of the loop is reached when enumeration succeeded;
+	// the failure paths return earlier with their own one-time notice.
+	if len(adapters) == 0 {
+		noteDXGIEmpty()
 	}
 	return adapters
 }
