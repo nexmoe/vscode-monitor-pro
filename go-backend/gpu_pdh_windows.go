@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -32,11 +31,6 @@ const (
 
 	perfDetailWizard = 400
 
-	// A driver reset or a counter that only appears after the first GPU
-	// activity must not disable the metric for the lifetime of the process, but
-	// retrying on every request would spam the log and burn CPU.
-	gpuCounterRetryInterval = 30 * time.Second
-
 	// DXGI enumeration ends with DXGI_ERROR_NOT_FOUND; the cap only guards
 	// against a driver that keeps handing out adapters.
 	maxDXGIAdapters = 16
@@ -49,12 +43,6 @@ const (
 	// them into a multi-gigabyte allocation.
 	maxPDHCounterBuffer = 16 << 20
 	maxPDHEnumChars     = 1 << 20
-
-	// Adapter naming and dedicated capacity only change on hotplug or a driver
-	// restart, so re-enumerating DXGI every second is wasted work. Thirty
-	// seconds bounds how long a stale name or capacity can survive, while an
-	// unknown LUID still triggers an immediate rebuild.
-	dxgiAdapterCacheTTL = 30 * time.Second
 )
 
 type pdhFmtCounterValueItem struct {
@@ -106,12 +94,9 @@ type gpuPDHState struct {
 	engine       uintptr
 	memory       uintptr
 	ready        bool
-	lastAttempt  time.Time
-	lastError    error
 	loggedError  bool
 	memoryLogged bool
 
-	memoryAttempt           time.Time
 	memoryUnavailableLogged bool
 	warmupPending           bool
 }
@@ -143,7 +128,7 @@ func queryGPUUtilizationPlatform() ([]gpuAdapter, bool) {
 		return nil, true
 	}
 
-	return aggregateGPUAdapters(sample.engines, sample.memory, sample.memoryValid, cachedDXGIAdapters()), true
+	return aggregateGPUAdapters(sample.engines, sample.memory, sample.memoryValid, enumerateGPUAdapters()), true
 }
 
 func sampleGPUCounters() (gpuCounterSample, error) {
@@ -251,17 +236,13 @@ func sampleGPUCounters() (gpuCounterSample, error) {
 	return sample, nil
 }
 
-// ensureLocked opens the counter query on first use. The handles live for the
-// process lifetime; a per-request open/close would add noticeable latency to
-// an endpoint that is polled every second.
+// ensureLocked opens the counter query on first use. A failed attempt rebuilds
+// the query from scratch on the next tick: adding a counter is a cheap call and
+// the log is already gated to one line.
 func (state *gpuPDHState) ensureLocked() error {
 	if state.ready {
 		return nil
 	}
-	if !state.lastAttempt.IsZero() && time.Since(state.lastAttempt) < gpuCounterRetryInterval {
-		return state.lastError
-	}
-	state.lastAttempt = time.Now()
 
 	var query uintptr
 	status, err := callProc(_PdhOpenQuery, 0, 0, uintptr(unsafe.Pointer(&query)))
@@ -294,23 +275,17 @@ func (state *gpuPDHState) ensureLocked() error {
 
 	state.warmupPending = true
 	state.ready = true
-	state.lastError = nil
 	state.loggedError = false
 	return nil
 }
 
-// ensureMemoryLocked attempts the optional dedicated-memory counters. A failed
-// attempt is retried on the same cooldown as the engine counter: a driver that
-// registers the object a little later must not hide VRAM until the backend
-// restarts, which is exactly the situation the file-level retry comment covers.
+// ensureMemoryLocked attempts the optional dedicated-memory counters on every
+// tick until one of the counter sets is available: a driver that registers the
+// object a little later must not hide VRAM until the backend restarts.
 func (state *gpuPDHState) ensureMemoryLocked() {
 	if state.memory != 0 {
 		return
 	}
-	if !state.memoryAttempt.IsZero() && time.Since(state.memoryAttempt) < gpuCounterRetryInterval {
-		return
-	}
-	state.memoryAttempt = time.Now()
 
 	var lastErr error
 	// Windows builds disagree on the memory counter set. The dedicated usage
@@ -361,7 +336,6 @@ func addEnglishCounter(query uintptr, path string) (uintptr, error) {
 // scratch; keeping a handle that PDH rejected would fail forever.
 func (state *gpuPDHState) failLocked(err error) error {
 	state.closeLocked()
-	state.lastError = err
 	if !state.loggedError {
 		log.Printf("monitor: GPU counters unavailable: %v", err)
 		state.loggedError = true
@@ -639,38 +613,6 @@ func noteDXGIEmpty() {
 	dxgiEmptyLogged.Do(func() {
 		log.Printf("monitor: DXGI enumerated no adapters; GPU cards stay hidden")
 	})
-}
-
-type gpuAdapterCache struct {
-	mu        sync.Mutex
-	fetchedAt time.Time
-	adapters  []gpuAdapterInfo
-}
-
-var dxgiAdapters gpuAdapterCache
-
-// cachedDXGIAdapters returns the DXGI adapter list and rebuilds it only when
-// the TTL has expired. The TTL is deliberately the only refresh trigger:
-// counter LUIDs that DXGI never reports (a virtual display driver is the common
-// case) used to force an enumeration on every sample because their LUID could
-// never appear in the cache, which bypassed the TTL entirely. The cost of this
-// throttle is that a newly attached external GPU can take up to
-// dxgiAdapterCacheTTL to appear; that delay is preferable to enumerating DXGI
-// every second forever. A failed enumeration also stays cached for one TTL.
-func cachedDXGIAdapters() []gpuAdapterInfo {
-	return adaptersFromCache(&dxgiAdapters)
-}
-
-func adaptersFromCache(cache *gpuAdapterCache) []gpuAdapterInfo {
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-
-	if !cache.fetchedAt.IsZero() && time.Since(cache.fetchedAt) < dxgiAdapterCacheTTL {
-		return cache.adapters
-	}
-	cache.adapters = enumerateGPUAdapters()
-	cache.fetchedAt = time.Now()
-	return cache.adapters
 }
 
 // enumerateGPUAdapters supplies names and dedicated VRAM for the LUIDs in the

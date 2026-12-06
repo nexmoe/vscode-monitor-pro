@@ -176,14 +176,12 @@ func TestGPUPanicKeepsSamplerAlive(t *testing.T) {
 	}
 }
 
-func TestGPUSamplingTimeoutClearsStaleCache(t *testing.T) {
+func TestGPUSamplingStaleCacheClearsAfterMissedTicks(t *testing.T) {
 	waitForGPUSampleIdle(t)
 	previousQuery := queryGPUUtilization
-	previousTimeout := gpuSampleTimeout
 	t.Cleanup(func() {
 		waitForGPUSampleIdle(t)
 		queryGPUUtilization = previousQuery
-		gpuSampleTimeout = previousTimeout
 		setGPUEnabled(false)
 		setGPUAdapters(nil)
 	})
@@ -203,24 +201,21 @@ func TestGPUSamplingTimeoutClearsStaleCache(t *testing.T) {
 		return []gpuAdapter{{Name: "Card A", Utilization: 77}}, true
 	}
 
-	gpuSampleTimeout = 10 * time.Millisecond
 	setGPUAdapters([]gpuAdapter{{Name: "Card A", Utilization: 10}})
 	setGPUEnabled(true)
 
 	refreshGPUAdapters()
 	<-entered
 
-	// Each call after the timeout counts one skipped tick; the cache must stay
-	// until the stale limit is reached.
+	// Every tick while the query is still in flight counts as one missed
+	// sample; the cache must stay until the stale limit is reached.
 	for i := 0; i < gpuStaleSkipTicks-1; i++ {
-		time.Sleep(30 * time.Millisecond)
 		refreshGPUAdapters()
 	}
 	if got := currentGPUAdapters(); len(got) != 1 {
 		t.Fatalf("cache cleared before the stale limit: %+v", got)
 	}
 
-	time.Sleep(30 * time.Millisecond)
 	refreshGPUAdapters()
 
 	if got := calls.Load(); got != 1 {

@@ -22,17 +22,13 @@ const (
 	// Rolling window over battery charge-rate samples, kept from the previous
 	// per-request behaviour (5 samples, now one per sampler tick).
 	sampleWindow = 5
-	// Consecutive skipped ticks after which the cached cards are dropped. One
-	// slow sample is tolerable, but three missed ticks at the one-second
-	// cadence means the panel has shown stale numbers for roughly three
-	// seconds; hiding the cards is safer than freezing a plausible-looking
-	// curve.
+	// Consecutive sampler ticks an in-flight query may miss before the cached
+	// cards are dropped. One slow sample is tolerable, but three missed ticks
+	// at the one-second sampler cadence means the panel has shown stale numbers
+	// for roughly three seconds; hiding the cards is safer than freezing a
+	// plausible-looking curve.
 	gpuStaleSkipTicks = 3
 )
-
-// gpuSampleTimeout is a variable so tests can shorten the window instead of
-// sleeping for the production value.
-var gpuSampleTimeout = 800 * time.Millisecond
 
 var (
 	metricsMu    sync.RWMutex
@@ -45,16 +41,15 @@ var (
 	powerHistoryMu   sync.Mutex
 	lastBatteryState string
 
-	gpuSampleMu           sync.Mutex
-	gpuSampleStarted      time.Time
-	gpuSampleTimeoutShown bool
-	gpuSampleMisses       int
-	gpuStaleNotified      bool
-	gpuPanicOnce          sync.Once
+	gpuSampleMu      sync.Mutex
+	gpuSampleStarted time.Time
+	gpuSampleMisses  int
+	gpuStaleNotified bool
+	gpuPanicOnce     sync.Once
 )
 
 // queryGPUUtilization is the platform sampler seam. Tests substitute it to
-// exercise gating, panic recovery and the timeout path without PDH/DXGI.
+// exercise gating, panic recovery and the stalled-query path without PDH/DXGI.
 var queryGPUUtilization = queryGPUUtilizationPlatform
 
 // seedSamples warms the caches synchronously, so the first request after
@@ -99,17 +94,11 @@ func refreshGPUAdapters() {
 	clearStaleCache := false
 	gpuSampleMu.Lock()
 	if !gpuSampleStarted.IsZero() {
-		if time.Since(gpuSampleStarted) >= gpuSampleTimeout {
-			gpuSampleMisses++
-			if !gpuSampleTimeoutShown {
-				log.Printf("monitor: GPU sampling has not returned within %s; skipping samples until it does", gpuSampleTimeout)
-				gpuSampleTimeoutShown = true
-			}
-			if gpuSampleMisses >= gpuStaleSkipTicks && !gpuStaleNotified {
-				gpuStaleNotified = true
-				clearStaleCache = true
-				log.Printf("monitor: GPU readings have not updated for %d consecutive samples; hiding the cached cards", gpuSampleMisses)
-			}
+		gpuSampleMisses++
+		if gpuSampleMisses >= gpuStaleSkipTicks && !gpuStaleNotified {
+			gpuStaleNotified = true
+			clearStaleCache = true
+			log.Printf("monitor: GPU sampling has not returned for %d consecutive samples; hiding the cached cards", gpuSampleMisses)
 		}
 		gpuSampleMu.Unlock()
 		if clearStaleCache {
@@ -129,7 +118,6 @@ func refreshGPUAdapters() {
 		defer func() {
 			gpuSampleMu.Lock()
 			gpuSampleStarted = time.Time{}
-			gpuSampleTimeoutShown = false
 			gpuSampleMisses = 0
 			gpuStaleNotified = false
 			gpuSampleMu.Unlock()
