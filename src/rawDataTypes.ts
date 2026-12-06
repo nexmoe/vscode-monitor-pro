@@ -18,6 +18,19 @@ export interface GoAllResponse {
   host: GoHostData;
   load: GoLoadData;
   battery: GoBatteryData | null;
+  // Optional so an older backend binary without GPU collection still parses.
+  gpu?: GoGPUAdapter[];
+}
+
+/**
+ * Whole-card GPU reading collected by the Windows backend. temperature is
+ * absent because PDH carries no thermal data; the adapter layer fills it with 0.
+ */
+export interface GoGPUAdapter {
+  model: string;
+  utilization: number;
+  memUsed: number;
+  memTotal: number;
 }
 
 export interface GoCPUData {

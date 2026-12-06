@@ -159,9 +159,18 @@ export class RawDataAdapter {
       ),
       cpuCurrentSpeed: cpuSpeed,
       cpuTemperature: cpuTemp,
-      // The Go backend does not expose GPU metrics; an empty cards list makes
-      // all GPU metrics auto-hide via the data-presence signal.
-      gpu: { cards: [] },
+      // Windows collects whole-card GPU metrics in the Go backend. It has no
+      // temperature source, so cards report 0 and the status entry hides itself;
+      // a missing array (older backend) keeps every GPU metric auto-hidden.
+      gpu: {
+        cards: (raw.gpu ?? []).map((card) => ({
+          model: card.model || "GPU",
+          utilization: card.utilization || 0,
+          temperature: 0,
+          memTotal: card.memTotal || 0,
+          memUsed: card.memUsed || 0,
+        })),
+      },
       battery: raw.battery?.hasBattery
         ? {
             hasBattery: true,
