@@ -78,9 +78,10 @@ class RingBuffer<T> {
 export interface DataPoint {
   cpu: number;
   cpuCores: number[];
-  memoryActive: number;
-  memoryUsed: number;
+  memory: number;
   memoryTotal: number;
+  swapUsed: number;
+  swapTotal: number;
   networkRx: number;
   networkTx: number;
   diskRx: number;
@@ -181,9 +182,10 @@ export class ResourceUsageDataCollector {
     const point: DataPoint = {
       cpu: snap.currentLoad,
       cpuCores: snap.currentLoadCores || [],
-      memoryActive: snap.mem.active,
-      memoryUsed: snap.mem.used,
+      memory: snap.mem.active,
       memoryTotal: snap.mem.total,
+      swapUsed: snap.mem.swapused,
+      swapTotal: snap.mem.swaptotal,
       networkRx: snap.networkStats?.[0]?.rx_sec || 0,
       networkTx: snap.networkStats?.[0]?.tx_sec || 0,
       diskRx: snap.fsStats.rx_sec || 0,

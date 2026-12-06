@@ -57,10 +57,10 @@ function getMetricTitle(section: MetricsExist): string {
   switch (section) {
     case "cpu":
       return vscode.l10n.t("CPU Usage");
-    case "memoryActive":
-      return vscode.l10n.t("Memory Active");
-    case "memoryUsed":
-      return vscode.l10n.t("Memory Used");
+    case "memory":
+      return vscode.l10n.t("Memory");
+    case "swap":
+      return vscode.l10n.t("Swap");
     case "network":
       return vscode.l10n.t("Network (Down/Up)");
     case "fileSystem":

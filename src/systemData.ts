@@ -145,6 +145,9 @@ const UNAVAILABLE_CHECKERS: Record<string, (s: SystemSnapshot) => boolean> = {
   gpu: (s) => s.gpu.cards.length === 0,
   gpuTemp: (s) => s.gpu.cards.length === 0,
   gpuMem: (s) => !s.gpu.cards.some((c) => c.memTotal > 0),
+  // A host without swap space reports 0 total, which would render as a flat
+  // 0/0 chart; hide the swap metric and card instead.
+  swap: (s) => s.mem.swaptotal <= 0,
 };
 
 class SystemDataProvider {

@@ -70,14 +70,14 @@
           "description": "%config.metrics.gpuMem%",
           "type": "boolean"
         },
-        "monitor-pro.metrics.memoryActive": {
+        "monitor-pro.metrics.memory": {
           "default": true,
-          "description": "%config.metrics.memoryActive%",
+          "description": "%config.metrics.memory%",
           "type": "boolean"
         },
-        "monitor-pro.metrics.memoryUsed": {
+        "monitor-pro.metrics.swap": {
           "default": false,
-          "description": "%config.metrics.memoryUsed%",
+          "description": "%config.metrics.swap%",
           "type": "boolean"
         },
         "monitor-pro.metrics.network": {
@@ -98,8 +98,8 @@
         "monitor-pro.metricsOrder": {
           "default": [
             "cpu",
-            "memoryActive",
-            "memoryUsed",
+            "memory",
+            "swap",
             "network",
             "fileSystem",
             "battery",
@@ -116,8 +116,8 @@
           "items": {
             "enum": [
               "cpu",
-              "memoryActive",
-              "memoryUsed",
+              "memory",
+              "swap",
               "network",
               "fileSystem",
               "battery",
@@ -193,14 +193,14 @@
               "enabled": true,
               "view": "line"
             },
-            "memActive": {
+            "memory": {
               "color": "--vscode-charts-green",
               "enabled": true,
               "view": "line"
             },
-            "memUsed": {
+            "swap": {
               "color": "--vscode-charts-green",
-              "enabled": false,
+              "enabled": true,
               "view": "line"
             },
             "netRx": {
@@ -272,8 +272,8 @@
             "gpu": 3,
             "gpuMem": 4,
             "gpuTemp": 3,
-            "memoryActive": 4,
-            "memoryUsed": 4,
+            "memory": 4,
+            "swap": 4,
             "network": 4
           },
           "description": "%config.significantDigits%",

@@ -19,7 +19,7 @@ A **hybrid architecture** gives each platform the most suitable data source: a n
 >
 > **Breaking Change 0.7.0**
 >
-> The status bar now defaults to CPU, Memory Active, and Battery only. Other metrics (Network, CPU Temperature, CPU Speed, Uptime, Disk I/O, Disk Space, OS Distro) must be enabled manually in VS Code settings under `monitor-pro.metrics.*`.
+> The status bar now defaults to CPU, Memory, and Battery only. Other metrics (Network, CPU Temperature, CPU Speed, Uptime, Disk I/O, Disk Space, OS Distro) must be enabled manually in VS Code settings under `monitor-pro.metrics.*`.
 >
 > Rationale: with the new Resource Usage Webview, most metrics display better in their dedicated panel. Keeping the status bar lean avoids clutter for new users.
 
@@ -82,9 +82,9 @@ Discharge and charge chart transition:
 | Metric          | Default | Icon                                | Example                 |
 | --------------- | ------- | ----------------------------------- | ----------------------- |
 | CPU             | on      | `$(chip)`                           | `73.2%`                 |
-| Memory Active   | on      | `$(pie-chart)`                      | `4.21 / 15.6 GiB`       |
+| Memory          | on      | `$(pie-chart)`                      | `4.21 / 15.6 GiB`       |
 | Battery         | on      | `$(plug)`                           | `85.2% (Charging)`      |
-| Memory Used     | off     | `$(pie-chart)`                      | `8.15 / 15.6 GiB`       |
+| Swap            | off     | `$(pie-chart)`                      | `2.00 / 8.00 GiB`       |
 | Network         | off     | `$(cloud-download) $(cloud-upload)` | `125 KiB/s 2.34 MiB/s`  |
 | CPU Temperature | off     | `$(flame)`                          | `52.3°C`                |
 | CPU Speed       | off     | `$(dashboard)`                      | `3.81 GHz`              |
@@ -97,10 +97,12 @@ Discharge and charge chart transition:
 | OS Distro       | off     | —                                   | `Ubuntu 22.04`          |
 
 > GPU metrics require NVIDIA hardware with `nvidia-smi`, or Apple Silicon with the mactop backend; they hide automatically otherwise. GPU Memory additionally needs VRAM, which the mactop integrated-GPU backend does not expose.
+>
+> Without swap space the Swap card is hidden and the status bar item is left empty.
 
 ### Resource Usage Webview
 
-A dedicated side panel with live line/bar charts for 14 metrics: CPU, Memory (Active/Used), Network (Down/Up), Disk (Read/Write), Battery, Battery Power / SoC Power, CPU Temperature, CPU Speed, GPU, GPU Temperature, GPU Memory. On macOS Apple Silicon with the mactop backend, the power chart switches to SoC Power mode, showing total chip power consumption (CPU + GPU + ANE).
+A dedicated side panel with live line/bar charts for 14 metrics: CPU, Memory, Swap, Network (Down/Up), Disk (Read/Write), Battery, Battery Power / SoC Power, CPU Temperature, CPU Speed, GPU, GPU Temperature, GPU Memory. On macOS Apple Silicon with the mactop backend, the power chart switches to SoC Power mode, showing total chip power consumption (CPU + GPU + ANE). Swap is enabled in the panel by default; its status bar item has to be turned on separately.
 
 Each chart features:
 

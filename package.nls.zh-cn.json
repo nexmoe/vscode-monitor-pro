@@ -1,7 +1,7 @@
 {
   "config.metrics.cpu": "启用 CPU 使用率监控（总容量的百分比）",
-  "config.metrics.memoryActive": "启用活动内存监控（不含缓冲区/缓存，数值低于已用内存）",
-  "config.metrics.memoryUsed": "启用总已用内存监控（含缓冲区/缓存）。默认关闭，因为活动内存通常已足够",
+  "config.metrics.memory": "启用内存使用监控",
+  "config.metrics.swap": "启用交换空间使用监控（Windows 为页面文件）",
   "config.metrics.network": "启用网络上传/下载速率监控（字节/秒）",
   "config.metrics.fileSystem": "启用磁盘读取/写入速率监控（字节/秒，聚合所有块设备）",
   "config.metrics.battery": "启用电池电量与充电状态监控",

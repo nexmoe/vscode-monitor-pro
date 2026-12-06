@@ -1,7 +1,7 @@
 {
   "config.metrics.cpu": "啟用 CPU 使用率監控（總容量的百分比）",
-  "config.metrics.memoryActive": "啟用活動記憶體監控（不含緩衝區/快取，數值低於已用記憶體）",
-  "config.metrics.memoryUsed": "啟用總已用記憶體監控（含緩衝區/快取）。預設關閉，因為活動記憶體通常已足夠",
+  "config.metrics.memory": "啟用記憶體使用量監控",
+  "config.metrics.swap": "啟用交換空間使用監控（Windows 為分頁檔）",
   "config.metrics.network": "啟用網路上傳/下載速率監控（位元組/秒）",
   "config.metrics.fileSystem": "啟用磁碟讀取/寫入速率監控（位元組/秒，聚合所有區塊裝置）",
   "config.metrics.battery": "啟用電池電量與充電狀態監控",

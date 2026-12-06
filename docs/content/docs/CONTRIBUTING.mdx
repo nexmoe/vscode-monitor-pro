@@ -74,7 +74,7 @@ const metrics: MetricCtrProps[] = [
 ### 3. 在 `src/metricMap.ts` 中映射采集维度
 
 每个 UI 指标都映射到一个 `CollectDimension`（一次 `systeminformation` 调用，或本地计算）。
-数据来源相同的指标共用同一维度——例如 `memoryActive` 与 `memoryUsed` 都映射到 `mem`。
+数据来源相同的指标共用同一维度——例如 `memory` 与 `swap` 都映射到 `mem`。
 若你的指标能复用已有维度，直接指向它即可；只有当它需要一次尚无人执行的查询时，
 才新增维度，并确保 `SIDataSource` 与 `collector.worker.ts` 中的
 `need("<dimension>")` 判断覆盖到它。

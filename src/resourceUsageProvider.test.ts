@@ -1,4 +1,6 @@
 import { strict as assert } from "assert";
+import byteFormat from "./byteFormat";
+import type { DataPoint, ResourceUsagePayload } from "./resourceUsageData";
 
 /**
  * Exercises the provider's write-back path against a stubbed `vscode` module.
@@ -242,7 +244,7 @@ describe("ResourceUsageProvider settings write-back", () => {
       // Registered, but text and disk cards have no view to persist.
       { type: "setCardView", id: "uptime", view: "line" },
       { type: "setChartsOrder" },
-      { type: "setChartsOrder", order: "cpu,memActive" },
+      { type: "setChartsOrder", order: "cpu,memory" },
       { type: "setChartsOrder", order: { order: ["cpu"] } },
       { type: "somethingElse" },
     ]) {
@@ -399,5 +401,127 @@ describe("ResourceUsageProvider settings write-back", () => {
     // have applied something optimistically.
     assert.equal(view.posted.length, 1);
     assert.equal(view.posted[0].type, "config");
+  });
+});
+
+/**
+ * `fmtMem` looks its significant digits up by section and falls back to
+ * `memory`. A swap entry that forgot to pass its own section would silently
+ * reuse the memory digits, which type-checks and renders plausibly, so the
+ * lookup is pinned down here instead of being left to inspection.
+ */
+describe("ResourceUsageProvider value formatting", () => {
+  const GIB = 1024 ** 3;
+
+  interface FormattedResult {
+    formatted: Record<string, string>;
+    formatConfig: {
+      unitSystem: "binary" | "decimal";
+      showSpace: boolean;
+      singleUnit: boolean;
+    };
+  }
+
+  function formatPayload(current: Partial<DataPoint>): FormattedResult {
+    const provider = new ResourceUsageProvider("/extension");
+    const format = (
+      provider as unknown as {
+        _formatPayload(data: ResourceUsagePayload): FormattedResult;
+      }
+    )._formatPayload.bind(provider);
+    // Zeroed defaults for every field the value formatter reads, so a test
+    // states only the values it is about.
+    const point: Partial<DataPoint> = {
+      cpu: 0,
+      networkRx: 0,
+      networkTx: 0,
+      diskRx: 0,
+      diskWx: 0,
+      diskSpaceUse: 0,
+      gpuUtilization: 0,
+      gpuTemperature: 0,
+      gpuMemUsed: 0,
+      gpuMemTotal: 0,
+      gpuCards: [],
+      ...current,
+    };
+    return format({
+      history: [],
+      current: point as DataPoint,
+      unavailableMetrics: [],
+      textMetrics: {
+        battery: {
+          hasBattery: false,
+          percent: 0,
+          charging: false,
+          health: 0,
+          powerRate: 0,
+          powerState: "",
+          currentCapacity: 0,
+          maxCapacity: 0,
+          timeRemaining: 0,
+        },
+        cpuTemp: 0,
+        cpuSpeed: { avg: 0, min: 0, max: 0 },
+        osDistro: "",
+        uptime: 0,
+        diskSpace: [],
+      },
+    });
+  }
+
+  function bytes(
+    value: number,
+    sig: number,
+    formatConfig: FormattedResult["formatConfig"],
+  ): string {
+    return byteFormat(value, {
+      binary: formatConfig.unitSystem === "binary",
+      space: formatConfig.showSpace,
+      single: formatConfig.singleUnit,
+      minimumSignificantDigits: sig,
+      maximumSignificantDigits: sig,
+      useGrouping: false,
+    });
+  }
+
+  beforeEach(() => {
+    settings.clear();
+  });
+
+  it("formats memory and swap with their own significant digits", () => {
+    settings.set("significantDigits", { memory: 2, swap: 5 });
+    const { formatted, formatConfig } = formatPayload({
+      memory: 5 * GIB,
+      memoryTotal: 16 * GIB,
+      swapUsed: 2 * GIB,
+      swapTotal: 8 * GIB,
+    });
+
+    // Whole-unit values still differ by their trailing zeros, so reusing the
+    // memory digits for swap would fail these strings.
+    assert.equal(
+      formatted.memory,
+      `${bytes(5 * GIB, 2, formatConfig)}/${bytes(16 * GIB, 2, formatConfig)}`,
+      "memory must use significantDigits.memory",
+    );
+    assert.equal(
+      formatted.swap,
+      `${bytes(2 * GIB, 5, formatConfig)}/${bytes(8 * GIB, 5, formatConfig)}`,
+      "swap must use significantDigits.swap",
+    );
+  });
+
+  it("reports N/A for swap when the host has no swap space", () => {
+    settings.set("significantDigits", { memory: 2, swap: 5 });
+    const { formatted } = formatPayload({
+      memory: 5 * GIB,
+      memoryTotal: 16 * GIB,
+      swapUsed: 0,
+      swapTotal: 0,
+    });
+
+    assert.equal(formatted.swap, "N/A");
+    assert.notEqual(formatted.memory, "N/A");
   });
 });

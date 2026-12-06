@@ -1,7 +1,7 @@
 {
   "config.metrics.cpu": "CPU使用率の監視を有効にする（総容量に対する割合）",
-  "config.metrics.memoryActive": "アクティブメモリの監視を有効にする（バッファ/キャッシュを除く、使用中メモリより低い値）",
-  "config.metrics.memoryUsed": "使用中メモリの監視を有効にする（バッファ/キャッシュを含む）。デフォルトでは無効。アクティブメモリで通常は十分なため",
+  "config.metrics.memory": "メモリ使用量の監視を有効にする",
+  "config.metrics.swap": "スワップ使用量の監視を有効にする（Windows ではページファイル）",
   "config.metrics.network": "ネットワークのアップロード/ダウンロード速度の監視を有効にする（バイト/秒）",
   "config.metrics.fileSystem": "ディスクの読み取り/書き込み速度の監視を有効にする（バイト/秒、全ブロックデバイスを集計）",
   "config.metrics.battery": "バッテリーレベルと充電状態の監視を有効にする",

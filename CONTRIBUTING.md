@@ -80,7 +80,7 @@ default enabled set and the default status bar order, because
 
 Each UI metric maps to a `CollectDimension` (one `systeminformation` call or a
 local computation). Metrics that share a source share a dimension — for
-example `memoryActive` and `memoryUsed` both map to `mem`. If your metric can
+example `memory` and `swap` both map to `mem`. If your metric can
 reuse an existing dimension, just point at it; only add a new dimension when it
 needs a query no one performs yet, and make sure the `need("<dimension>")`
 checks in `SIDataSource` and `collector.worker.ts` cover it.

@@ -280,12 +280,12 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 		batData     batteryInfo
 	)
 
-	// Parse ?metrics=cpu,memoryActive,... to decide which dimensions to actually collect (true on-demand query).
+	// Parse ?metrics=cpu,memory,... to decide which dimensions to actually collect (true on-demand query).
 	// Falls back to full collection when the parameter is absent (backward compatibility).
 	enabled := parseEnabledMetrics(r)
 
 	needCPU := enabled == nil || enabled["cpu"] || enabled["cpuSpeed"]
-	needMem := enabled == nil || enabled["memoryActive"] || enabled["memoryUsed"]
+	needMem := enabled == nil || enabled["memory"] || enabled["swap"]
 	needDisk := enabled == nil || enabled["diskSpace"] || enabled["fileSystem"]
 	needNet := enabled == nil || enabled["network"]
 	needHost := enabled == nil || enabled["osDistro"] || enabled["cpuTemp"] || enabled["uptime"]

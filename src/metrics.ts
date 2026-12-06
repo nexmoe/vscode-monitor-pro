@@ -59,8 +59,8 @@ const cpuText = async () => {
   return `$(chip) ${val}`;
 };
 
-const memActiveText = async () => {
-  const sig = getSigDigits("memoryActive");
+const memoryText = async () => {
+  const sig = getSigDigits("memory");
   const m = (await systemData.getSnapshot()).mem;
   getLogger().debug(
     vscode.l10n.t(
@@ -75,11 +75,19 @@ const memActiveText = async () => {
   return `$(pie-chart) ${active}/${total}`;
 };
 
-const memUsedText = async () => {
-  const sig = getSigDigits("memoryUsed");
+const swapText = async () => {
+  const sig = getSigDigits("swap");
   const m = (await systemData.getSnapshot()).mem;
-  const used = prettySig(m.used, sig);
-  const total = prettySig(m.total, sig);
+  // A machine without swap space has no meaningful figure to show; the status
+  // bar item is emptied instead of reporting a 0/0 that looks like a reading.
+  if (m.swaptotal <= 0) {
+    return "";
+  }
+  getLogger().debug(
+    vscode.l10n.t("Swap - Total: {0}, Used: {1}", m.swaptotal, m.swapused),
+  );
+  const used = prettySig(m.swapused, sig);
+  const total = prettySig(m.swaptotal, sig);
   return `$(pie-chart) ${used}/${total}`;
 };
 
@@ -320,12 +328,12 @@ const metrics: MetricCtrProps[] = [
     section: "cpu",
   },
   {
-    func: memActiveText,
-    section: "memoryActive",
+    func: memoryText,
+    section: "memory",
   },
   {
-    func: memUsedText,
-    section: "memoryUsed",
+    func: swapText,
+    section: "swap",
   },
   {
     func: netText,

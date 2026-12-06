@@ -548,8 +548,8 @@
         function isPercentId(id) {
           return (
             id === "cpu" ||
-            id === "memActive" ||
-            id === "memUsed" ||
+            id === "memory" ||
+            id === "swap" ||
             id === "battery" ||
             id === "gpu" ||
             id === "gpuMem"
@@ -1126,7 +1126,7 @@
               : pct >= 60
                 ? "--vscode-charts-yellow"
                 : "--vscode-charts-green";
-          return opaque(resolveColorValue(name)) || colorFor("memActive");
+          return opaque(resolveColorValue(name)) || colorFor("memory");
         }
 
         // Temperature color bands (CPU and GPU): green below 65°C, yellow
@@ -1139,7 +1139,7 @@
               : temp >= 65
                 ? "--vscode-charts-yellow"
                 : "--vscode-charts-green";
-          return opaque(resolveColorValue(name)) || colorFor("memActive");
+          return opaque(resolveColorValue(name)) || colorFor("memory");
         }
 
         // The disk card is the only place rendering byte capacities, so its
@@ -1334,10 +1334,10 @@
           for (const dp of history) {
             let v;
             if (id === "cpu") v = dp.cpu;
-            else if (id === "memActive")
-              v = (dp.memoryActive / dp.memoryTotal) * 100;
-            else if (id === "memUsed")
-              v = (dp.memoryUsed / dp.memoryTotal) * 100;
+            else if (id === "memory")
+              v = dp.memoryTotal > 0 ? (dp.memory / dp.memoryTotal) * 100 : 0;
+            else if (id === "swap")
+              v = dp.swapTotal > 0 ? (dp.swapUsed / dp.swapTotal) * 100 : 0;
             else if (id === "netRx") v = dp.networkRx;
             else if (id === "netTx") v = dp.networkTx;
             else if (id === "diskRx") v = dp.diskRx;

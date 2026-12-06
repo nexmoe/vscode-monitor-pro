@@ -460,8 +460,8 @@ export class ResourceUsageProvider implements vscode.WebviewViewProvider {
         binary: isBinary,
         space: fmtConfig.showSpace,
         single,
-        minimumSignificantDigits: sigDigits[section ?? "memoryActive"] ?? 4,
-        maximumSignificantDigits: sigDigits[section ?? "memoryActive"] ?? 4,
+        minimumSignificantDigits: sigDigits[section ?? "memory"] ?? 4,
+        maximumSignificantDigits: sigDigits[section ?? "memory"] ?? 4,
         useGrouping: false,
       });
 
@@ -483,24 +483,18 @@ export class ResourceUsageProvider implements vscode.WebviewViewProvider {
       formatConfig: fmtConfig,
       formatted: {
         cpu: fmtPct(current.cpu, sigDigits.cpu),
-        memActive:
-          fmtMem(current.memoryActive) +
-          sp +
-          "/" +
-          sp +
-          fmtMem(current.memoryTotal),
-        memActivePercent: fmtPct(
-          (current.memoryActive / current.memoryTotal) * 100,
-        ),
-        memUsed:
-          fmtMem(current.memoryUsed) +
-          sp +
-          "/" +
-          sp +
-          fmtMem(current.memoryTotal),
-        memUsedPercent: fmtPct(
-          (current.memoryUsed / current.memoryTotal) * 100,
-        ),
+        memory:
+          fmtMem(current.memory) + sp + "/" + sp + fmtMem(current.memoryTotal),
+        // Guarded like the GPU memory entry: a host without swap space has no
+        // ratio to present, and the card is hidden in that case anyway.
+        swap:
+          current.swapTotal > 0
+            ? fmtMem(current.swapUsed, "swap") +
+              sp +
+              "/" +
+              sp +
+              fmtMem(current.swapTotal, "swap")
+            : vscode.l10n.t("N/A"),
         netRx: fmtRate(current.networkRx) + "/s",
         netTx: fmtRate(current.networkTx) + "/s",
         diskRx: fmtRate(current.diskRx) + "/s",
@@ -548,7 +542,7 @@ export class ResourceUsageProvider implements vscode.WebviewViewProvider {
           current.gpuTemperature > 0
             ? fmtNum(current.gpuTemperature, sigDigits.gpuTemp) + sp + "°C"
             : vscode.l10n.t("N/A"),
-        // Same used/total presentation as the memory active entry.
+        // Same used/total presentation as the memory entry.
         gpuMem:
           current.gpuMemTotal > 0
             ? fmtMem(current.gpuMemUsed, "gpuMem") +

@@ -1,7 +1,7 @@
 {
   "config.metrics.cpu": "Enable CPU usage monitoring (percentage of total capacity)",
-  "config.metrics.memoryActive": "Enable active memory monitoring (excluding buffers/cache, lower than used)",
-  "config.metrics.memoryUsed": "Enable total used memory monitoring (including buffers/cache). Disabled by default since active memory is usually sufficient",
+  "config.metrics.memory": "Enable memory usage monitoring",
+  "config.metrics.swap": "Enable swap usage monitoring (pagefile on Windows)",
   "config.metrics.network": "Enable network upload/download speed monitoring (bytes per second)",
   "config.metrics.fileSystem": "Enable disk read/write speed monitoring (bytes per second, aggregated across all block devices)",
   "config.metrics.battery": "Enable battery level and charging status monitoring",

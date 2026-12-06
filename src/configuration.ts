@@ -15,8 +15,8 @@ const CONFIG_SECTION = "monitor-pro";
 
 const allMetrics: MetricsExist[] = [
   "cpu",
-  "memoryActive",
-  "memoryUsed",
+  "memory",
+  "swap",
   "network",
   "fileSystem",
   "battery",

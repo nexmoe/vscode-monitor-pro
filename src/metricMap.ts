@@ -4,13 +4,13 @@ import type { MetricsExist } from "./constants";
  * systeminformation collection dimensions.
  *
  * A dimension maps to a group of SI.* calls (or local computation). Multiple UI
- * metrics may share one dimension. For example, both memoryActive and
- * memoryUsed only depend on the `mem` dimension, so enabling either requires
- * collecting SI.mem().
+ * metrics may share one dimension. For example, both memory and swap only
+ * depend on the `mem` dimension, so enabling either requires collecting
+ * SI.mem().
  */
 export type CollectDimension =
   | "currentLoad" // SI.currentLoad()      -> cpu
-  | "mem" // SI.mem()              -> memoryActive, memoryUsed
+  | "mem" // SI.mem()              -> memory, swap
   | "osInfo" // SI.osInfo()            -> osDistro
   | "networkStats" // SI.networkStats()       -> network
   | "fsStats" // SI.fsStats()           -> fileSystem
@@ -36,8 +36,8 @@ export type CollectDimension =
  */
 export const METRIC_TO_DIMENSION: Record<MetricsExist, CollectDimension> = {
   cpu: "currentLoad",
-  memoryActive: "mem",
-  memoryUsed: "mem",
+  memory: "mem",
+  swap: "mem",
   network: "networkStats",
   fileSystem: "fsStats",
   diskSpace: "fsSize",

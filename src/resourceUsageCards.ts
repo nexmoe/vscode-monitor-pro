@@ -69,20 +69,23 @@ export const RESOURCE_USAGE_CARDS: readonly ResourceUsageCard[] = [
     array: { field: "cpuCores", type: "percent", prefix: "C" },
   },
   {
-    id: "memActive",
+    id: "memory",
     kind: "chart",
-    metric: "memoryActive",
-    label: l10n.t("Mem Active"),
+    metric: "memory",
+    label: l10n.t("Memory"),
     defaultEnabled: true,
     defaultView: "line",
     defaultColor: "--vscode-charts-green",
   },
   {
-    id: "memUsed",
+    id: "swap",
     kind: "chart",
-    metric: "memoryUsed",
-    label: l10n.t("Mem Used"),
-    defaultEnabled: false,
+    metric: "swap",
+    label: l10n.t("Swap"),
+    // The status bar switch stays off by default, but the dashboard card is on:
+    // a chart is quiet until it moves, while a status bar item competes for
+    // space. Hidden entirely on hosts without swap space.
+    defaultEnabled: true,
     defaultView: "line",
     defaultColor: "--vscode-charts-green",
   },

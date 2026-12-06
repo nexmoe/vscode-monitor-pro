@@ -44,8 +44,8 @@ const {
 // contract: changing it changes what every user sees on a fresh install.
 const EXPECTED_ORDER = [
   "cpu",
-  "memActive",
-  "memUsed",
+  "memory",
+  "swap",
   "netRx",
   "netTx",
   "diskRx",
@@ -74,10 +74,11 @@ describe("resourceUsageCards", () => {
       const card = byId.get(id);
       assert.ok(card, `missing card ${id}`);
       assert.ok(card.label.length > 0, `empty label for ${id}`);
-      // Only the two opt-in charts start disabled.
+      // Only the opt-in CPU speed chart starts disabled; swap is on in the
+      // dashboard while its status bar switch stays off (asserted below).
       assert.equal(
         card.defaultEnabled,
-        id !== "cpuSpeed" && id !== "memUsed",
+        id !== "cpuSpeed",
         `unexpected defaultEnabled for ${id}`,
       );
       if (card.kind === "chart") {
@@ -100,6 +101,10 @@ describe("resourceUsageCards", () => {
     assert.equal(byId.get("diskWx")?.metric, "fileSystem");
     assert.equal(byId.get("battery")?.metric, "battery");
     assert.equal(byId.get("batteryPower")?.metric, "battery");
+
+    // The two switches are independent: swap renders in the dashboard by
+    // default even though `monitor-pro.metrics.swap` defaults to false.
+    assert.equal(byId.get("swap")?.defaultEnabled, true);
   });
 
   // The webview draws the per-item view straight from this metadata, so a
@@ -329,7 +334,7 @@ describe("resourceUsageCards", () => {
       for (const raw of [
         undefined,
         null,
-        "cpu,memActive",
+        "cpu,memory",
         {},
         { order: ["cpu"] },
         7,
