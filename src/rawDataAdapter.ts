@@ -13,10 +13,25 @@ interface PrevRaw {
   ts: number;
 }
 
-function pickPhysicalDisk(
-  counters: Record<string, GoDiskIOCountersStat>,
-): GoDiskIOCountersStat | undefined {
-  return Object.values(counters).find((d) => !d.name.startsWith("loop"));
+// Loop devices are virtual block devices backing snap and image mounts; the
+// same physical I/O is already reported by the device underneath them.
+function isLoopDevice(name: string): boolean {
+  return name.startsWith("loop");
+}
+
+function sumDiskBytes(counters: Record<string, GoDiskIOCountersStat>): {
+  readBytes: number;
+  writeBytes: number;
+} {
+  const totals = { readBytes: 0, writeBytes: 0 };
+  for (const counter of Object.values(counters)) {
+    if (isLoopDevice(counter.name)) {
+      continue;
+    }
+    totals.readBytes += counter.readBytes;
+    totals.writeBytes += counter.writeBytes;
+  }
+  return totals;
 }
 
 export class RawDataAdapter {
@@ -33,10 +48,10 @@ export class RawDataAdapter {
     // route, so the first entry is that interface; an empty list means there is
     // no default route and the rates stay at zero.
     const net = netIfaces[0];
-    const firstDisk = pickPhysicalDisk(diskCounters);
 
     const netRates = this.computeNetRates(net, prev, now);
     const diskRates = this.computeDiskRates(diskCounters, prev, now);
+    const diskTotals = sumDiskBytes(diskCounters);
 
     this.prev = {
       net: new Map(
@@ -129,9 +144,11 @@ export class RawDataAdapter {
           ]
         : [],
       fsStats: {
-        rx: firstDisk?.readBytes || 0,
-        wx: firstDisk?.writeBytes || 0,
-        tx: (firstDisk?.readBytes || 0) + (firstDisk?.writeBytes || 0),
+        // Cumulative totals use the same all-device scope as the rates, so the
+        // logged totals and the displayed rates describe the same set of disks.
+        rx: diskTotals.readBytes,
+        wx: diskTotals.writeBytes,
+        tx: diskTotals.readBytes + diskTotals.writeBytes,
         rx_sec: diskRates.readSec,
         wx_sec: diskRates.writeSec,
         tx_sec:
@@ -163,19 +180,28 @@ export class RawDataAdapter {
       // malformed payload scoped to the GPU dimension instead of failing the
       // whole snapshot.
       gpu: {
-        cards: (Array.isArray(raw.gpu) ? raw.gpu : []).map((card) => ({
-          model: card.model || "GPU",
-          utilization: Number.isFinite(card.utilization)
-            ? Math.min(100, Math.max(0, card.utilization))
-            : 0,
-          temperature: 0,
-          memTotal: Number.isFinite(card.memTotal)
-            ? Math.max(0, card.memTotal)
-            : 0,
-          memUsed: Number.isFinite(card.memUsed)
-            ? Math.max(0, card.memUsed)
-            : 0,
-        })),
+        // The backend publishes only named DXGI adapters, so an unnamed card is
+        // a malformed payload; naming it "GPU" would turn it into a card the
+        // user cannot identify. Dropping it keeps a placeholder out of the
+        // array view.
+        cards: (Array.isArray(raw.gpu) ? raw.gpu : [])
+          .filter(
+            (card) =>
+              typeof card.model === "string" && card.model.trim() !== "",
+          )
+          .map((card) => ({
+            model: card.model,
+            utilization: Number.isFinite(card.utilization)
+              ? Math.min(100, Math.max(0, card.utilization))
+              : 0,
+            temperature: 0,
+            memTotal: Number.isFinite(card.memTotal)
+              ? Math.max(0, card.memTotal)
+              : 0,
+            memUsed: Number.isFinite(card.memUsed)
+              ? Math.max(0, card.memUsed)
+              : 0,
+          })),
       },
       battery: raw.battery?.hasBattery
         ? {
@@ -265,13 +291,25 @@ export class RawDataAdapter {
     };
   }
 
+  /**
+   * Rate across every non-loop block device, matching the setting description
+   * ("aggregated across all block devices") and the Linux systeminformation
+   * path.
+   *
+   * The per-device deltas are summed instead of differencing the summed
+   * totals, because the two behave differently when a disk is attached or
+   * detached between samples: a new disk has no earlier reading, so
+   * sum-then-diff would charge its entire lifetime byte count to one interval,
+   * while a detached disk would pull the total down and hide the traffic of
+   * the devices that stayed. Devices without a baseline are skipped, which
+   * costs at most one interval of under-reporting after a hotplug.
+   */
   private computeDiskRates(
     current: Record<string, GoDiskIOCountersStat>,
     prev: PrevRaw | null,
     now: number,
   ): { readSec: number; writeSec: number } {
-    const physical = pickPhysicalDisk(current);
-    if (!physical || !prev) {
+    if (!prev) {
       return { readSec: 0, writeSec: 0 };
     }
     const elapsed = (now - prev.ts) / 1000;
@@ -279,15 +317,20 @@ export class RawDataAdapter {
       return { readSec: 0, writeSec: 0 };
     }
 
-    const p = prev.disk.get(physical.name);
-    if (!p) {
-      return { readSec: 0, writeSec: 0 };
+    let readSec = 0;
+    let writeSec = 0;
+    for (const [name, counter] of Object.entries(current)) {
+      const before = prev.disk.get(name);
+      // A counter that went backwards means the device was re-enumerated under
+      // the same name; it must not subtract from the other devices' traffic.
+      if (!before || isLoopDevice(counter.name)) {
+        continue;
+      }
+      readSec += Math.max(0, counter.readBytes - before.readBytes) / elapsed;
+      writeSec += Math.max(0, counter.writeBytes - before.writeBytes) / elapsed;
     }
 
-    return {
-      readSec: Math.max(0, (physical.readBytes - p.readBytes) / elapsed),
-      writeSec: Math.max(0, (physical.writeBytes - p.writeBytes) / elapsed),
-    };
+    return { readSec, writeSec };
   }
 
   private getCpuSpeed(raw: GoAllResponse): {
