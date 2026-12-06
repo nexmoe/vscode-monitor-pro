@@ -246,7 +246,9 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, m
 	memUsed := make(map[uint64]float64, len(memory))
 	memSeen := make(map[uint64]bool, len(memory))
 	for _, sample := range memory {
-		if software[sample.LUID] || !isFinite(sample.Bytes) {
+		// A negative byte count is not a reading at all; skipping it hides the
+		// capacity instead of turning the garbage into a zero usage figure.
+		if software[sample.LUID] || !isFinite(sample.Bytes) || sample.Bytes < 0 {
 			continue
 		}
 		// An instance with zero bytes is a real "nothing allocated" reading and

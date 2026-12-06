@@ -322,6 +322,20 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			want:        []gpuAdapter{wantAdapter("Card A", 0, 0, 1024)},
 		},
 		{
+			// Negative bytes are not a reading; exposing the capacity would
+			// produce the same fabricated 0/capacity this feature avoids.
+			name: "negative memory reading is ignored",
+			engines: []gpuEngineSample{
+				testEngine(luidA, 0, 0, "3D", 25),
+			},
+			memory: []gpuMemorySample{
+				testMemory(luidB, 0, -1),
+			},
+			memoryValid: true,
+			adapters:    []gpuAdapterInfo{adapterA, adapterB},
+			want:        []gpuAdapter{wantAdapter("Card A", 25, 0, 0)},
+		},
+		{
 			name: "non-finite samples are dropped",
 			engines: []gpuEngineSample{
 				testEngine(luidA, 0, 0, "3D", 40),
