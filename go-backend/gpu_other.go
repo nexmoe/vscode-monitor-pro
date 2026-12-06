@@ -3,8 +3,8 @@
 package main
 
 // The Go backend is only shipped on Windows; other platforms keep using
-// nvidia-smi or mactop, so the aggregate handler must still compile and report
-// no Go-side GPU data here.
-func queryGPUUtilization() []gpuAdapter {
-	return nil
+// nvidia-smi or mactop. ok is false so the sampler never publishes a reading
+// this build cannot produce.
+func queryGPUUtilization() ([]gpuAdapter, bool) {
+	return nil, false
 }

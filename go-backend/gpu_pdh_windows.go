@@ -44,6 +44,11 @@ const (
 	// Engine instance names alone can number in the hundreds on a busy
 	// machine, so the one-shot diagnostic keeps the log readable.
 	gpuCounterDumpInstances = 20
+
+	// PDH reports buffer sizes; a corrupted or hostile provider must not turn
+	// them into a multi-gigabyte allocation.
+	maxPDHCounterBuffer = 16 << 20
+	maxPDHEnumChars     = 1 << 20
 )
 
 type pdhFmtCounterValueItem struct {
@@ -99,87 +104,140 @@ type gpuPDHState struct {
 	lastError    error
 	loggedError  bool
 	memoryLogged bool
+
+	memoryAttempt           time.Time
+	memoryUnavailableLogged bool
+	warmupPending           bool
 }
 
 var gpuPDH gpuPDHState
 
-// queryGPUUtilization is the platform entry point used by the /all handler. It
-// never reports an error: a machine without usable GPU counters simply yields
-// no adapters, which the extension already treats as "GPU unavailable".
-func queryGPUUtilization() []gpuAdapter {
-	adapters := enumerateGPUAdapters()
-	engines, memory, err := sampleGPUCounters()
-	if err != nil {
-		return nil
-	}
-	return aggregateGPUAdapters(engines, memory, adapters)
+// gpuCounterSample is one frame of both GPU counters. engineValid stays false
+// when the engine counter produced no interpretable reading; the sampler keeps
+// the previous frame instead of publishing a fabricated zero.
+type gpuCounterSample struct {
+	engines     []gpuEngineSample
+	memory      []gpuMemorySample
+	engineValid bool
 }
 
-func sampleGPUCounters() ([]gpuEngineSample, []gpuMemorySample, error) {
+// queryGPUUtilization is the platform entry point used by the sampler. ok is
+// false when the reading failed, which tells the sampler to keep its previous
+// frame rather than overwrite it with an empty list.
+func queryGPUUtilization() ([]gpuAdapter, bool) {
+	adapters := enumerateGPUAdapters()
+	sample, err := sampleGPUCounters()
+	if err != nil || !sample.engineValid {
+		return nil, false
+	}
+	if len(sample.engines) == 0 && len(sample.memory) == 0 {
+		return nil, true
+	}
+	return aggregateGPUAdapters(sample.engines, sample.memory, adapters), true
+}
+
+func sampleGPUCounters() (gpuCounterSample, error) {
+	var sample gpuCounterSample
 	state := &gpuPDH
 	state.mu.Lock()
 	defer state.mu.Unlock()
 
 	if err := state.ensureLocked(); err != nil {
-		return nil, nil, err
+		return sample, err
+	}
+	if state.warmupPending {
+		// The baseline collection in ensureLocked and this frame are too close
+		// together to measure a rate. Skipping one frame lets the next tick
+		// cover a full interval instead of publishing a meaningless zero.
+		state.warmupPending = false
+		return sample, nil
 	}
 
 	status, err := callProc(_PdhCollectQueryData, state.query)
 	if err != nil {
-		return nil, nil, state.failLocked(err)
+		return sample, state.failLocked(err)
 	}
 	if status == pdhNoData {
-		// All instances disappeared between collections; this is a valid
-		// "nothing is using the GPU right now" sample, not a counter failure.
-		return nil, nil, nil
+		// The counter set has no instances at all: a valid "no GPU activity"
+		// reading, not a failure, and not a fabricated 0% either.
+		sample.engineValid = true
+		return sample, nil
 	}
 	if status != errorSuccess {
-		return nil, nil, state.failLocked(pdhStatusError("PdhCollectQueryData", status))
+		return sample, state.failLocked(pdhStatusError("PdhCollectQueryData", status))
 	}
 
-	engineItems, err := readFormattedCounterArray(state.engine, pdhFmtDouble|pdhFmtNoCap100)
+	engineItems, engineValid, err := readFormattedCounterArray(state.engine, pdhFmtDouble|pdhFmtNoCap100)
 	if err != nil {
-		return nil, nil, state.failLocked(err)
+		return sample, state.failLocked(err)
 	}
-	engines := make([]gpuEngineSample, 0, len(engineItems))
+	if !engineValid {
+		return sample, nil
+	}
+	sample.engineValid = true
+
+	validItems := 0
+	firstValidName := ""
 	for _, item := range engineItems {
 		if item.Status != pdhStatusValidData && item.Status != pdhStatusNewData {
 			continue
 		}
-		sample, ok := parseGPUCounterInstance(item.Name)
+		validItems++
+		if firstValidName == "" {
+			firstValidName = item.Name
+		}
+		parsed, ok := parseGPUCounterInstance(item.Name)
 		if !ok {
 			continue
 		}
-		sample.Utilization = item.Value
-		engines = append(engines, sample)
+		parsed.Utilization = item.Value
+		sample.engines = append(sample.engines, parsed)
+	}
+	if len(engineItems) > 0 && validItems == 0 {
+		// PDH listed instances but marked every value invalid, which is what a
+		// too-short rate interval looks like per item. Keep the previous frame
+		// rather than clearing the cards or publishing zeros.
+		sample.engineValid = false
+		return sample, nil
+	}
+	if validItems > 0 && len(sample.engines) == 0 {
+		// The counter values are valid but no name parsed: this is the format
+		// drift the one-shot dump exists to diagnose.
+		gpuInstanceFormatOnce.Do(func() {
+			log.Printf("monitor: GPU Engine instance names no longer match the documented format, first value: %q", firstValidName)
+			dumpGPUCountersOnce()
+		})
+		sample.engineValid = false
+		return sample, nil
 	}
 
-	var memory []gpuMemorySample
+	state.ensureMemoryLocked()
 	if state.memory != 0 {
-		items, readErr := readFormattedCounterArray(state.memory, pdhFmtDouble)
-		if readErr != nil {
+		items, memoryValid, readErr := readFormattedCounterArray(state.memory, pdhFmtDouble)
+		switch {
+		case readErr != nil:
 			// Memory is an add-on: its failure must not hide utilization.
 			if !state.memoryLogged {
 				log.Printf("monitor: GPU memory counter read failed: %v", readErr)
 				state.memoryLogged = true
 			}
-		} else {
-			memory = make([]gpuMemorySample, 0, len(items))
+		case memoryValid:
+			sample.memory = make([]gpuMemorySample, 0, len(items))
 			for _, item := range items {
 				if item.Status != pdhStatusValidData && item.Status != pdhStatusNewData {
 					continue
 				}
-				sample, ok := parseGPUMemoryInstance(item.Name)
+				parsed, ok := parseGPUMemoryInstance(item.Name)
 				if !ok {
 					continue
 				}
-				sample.Bytes = item.Value
-				memory = append(memory, sample)
+				parsed.Bytes = item.Value
+				sample.memory = append(sample.memory, parsed)
 			}
 		}
 	}
 
-	return engines, memory, nil
+	return sample, nil
 }
 
 // ensureLocked opens the counter query on first use. The handles live for the
@@ -221,10 +279,32 @@ func (state *gpuPDHState) ensureLocked() error {
 		return state.failLocked(pdhStatusError("PdhCollectQueryData (baseline)", status))
 	}
 
+	state.ensureMemoryLocked()
+
+	state.warmupPending = true
+	state.ready = true
+	state.lastError = nil
+	state.loggedError = false
+	return nil
+}
+
+// ensureMemoryLocked attempts the optional dedicated-memory counters. A failed
+// attempt is retried on the same cooldown as the engine counter: a driver that
+// registers the object a little later must not hide VRAM until the backend
+// restarts, which is exactly the situation the file-level retry comment covers.
+func (state *gpuPDHState) ensureMemoryLocked() {
+	if state.memory != 0 {
+		return
+	}
+	if !state.memoryAttempt.IsZero() && time.Since(state.memoryAttempt) < gpuCounterRetryInterval {
+		return
+	}
+	state.memoryAttempt = time.Now()
+
+	var lastErr error
 	// Windows builds disagree on the memory counter set. The dedicated usage
 	// lives in "GPU Adapter Memory" on older builds and in the local-memory set
 	// on newer ones, where the dedicated figure is called "Local Usage".
-	var lastMemoryErr error
 	for _, candidate := range []struct {
 		name string
 		path string
@@ -232,24 +312,21 @@ func (state *gpuPDHState) ensureLocked() error {
 		{"GPU Adapter Memory", gpuAdapterMemoryCounterPath},
 		{"GPU Local Adapter Memory", gpuLocalAdapterMemoryCounterPath},
 	} {
-		counter, addErr := addEnglishCounter(query, candidate.path)
-		if addErr != nil {
-			lastMemoryErr = addErr
+		counter, err := addEnglishCounter(state.query, candidate.path)
+		if err != nil {
+			lastErr = err
 			continue
 		}
 		state.memory = counter
 		log.Printf("monitor: GPU memory counters use %q", candidate.name)
-		break
-	}
-	if state.memory == 0 {
-		log.Printf("monitor: GPU memory counters unavailable: %v", lastMemoryErr)
-		dumpGPUCountersOnce()
+		return
 	}
 
-	state.ready = true
-	state.lastError = nil
-	state.loggedError = false
-	return nil
+	if !state.memoryUnavailableLogged {
+		log.Printf("monitor: GPU memory counters unavailable: %v", lastErr)
+		state.memoryUnavailableLogged = true
+		dumpGPUCountersOnce()
+	}
 }
 
 func addEnglishCounter(query uintptr, path string) (uintptr, error) {
@@ -297,55 +374,60 @@ func (state *gpuPDHState) closeLocked() {
 	state.ready = false
 }
 
-func readFormattedCounterArray(counter uintptr, format uintptr) ([]pdhCounterItem, error) {
+// readFormattedCounterArray reads one wildcard counter. valid is false when
+// PDH could not compute the value yet (typically the first sample of a rate
+// counter, or a too-short interval); that must not be mistaken for a real zero.
+func readFormattedCounterArray(counter uintptr, format uintptr) (items []pdhCounterItem, valid bool, err error) {
 	if counter == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	var size, count uint32
 	status, err := callProc(_PdhGetFormattedCounterArrayW, counter, format,
 		uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if status == pdhNoData || status == pdhStatusNoInstance {
-		return nil, nil
-	}
-	if status == pdhInvalidData {
-		// The interval since the baseline collection can be too short for a
-		// rate counter on the first request. Keeping the handles lets the next
-		// poll produce a real value instead of waiting for the retry cooldown.
-		return nil, nil
-	}
-	if status != errorSuccess && status != pdhMoreData {
-		return nil, pdhStatusError("PdhGetFormattedCounterArrayW", status)
+	switch status {
+	case pdhNoData, pdhStatusNoInstance:
+		return nil, true, nil
+	case pdhInvalidData:
+		return nil, false, nil
+	case errorSuccess, pdhMoreData:
+	default:
+		return nil, false, pdhStatusError("PdhGetFormattedCounterArrayW", status)
 	}
 
 	// The instance set can grow between the sizing call and the read; one retry
 	// with the updated size is the documented pattern.
 	for attempt := 0; attempt < 2; attempt++ {
 		if size == 0 || count == 0 {
-			return nil, nil
+			return nil, true, nil
+		}
+		if size > maxPDHCounterBuffer {
+			return nil, false, fmt.Errorf("PdhGetFormattedCounterArrayW: buffer size %d exceeds %d bytes", size, maxPDHCounterBuffer)
 		}
 		buffer := make([]byte, size)
 		status, err = callProc(_PdhGetFormattedCounterArrayW, counter, format,
 			uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)),
 			uintptr(unsafe.Pointer(&buffer[0])))
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		if status == pdhMoreData {
+		switch status {
+		case pdhMoreData:
 			continue
+		case pdhInvalidData:
+			return nil, false, nil
+		case pdhNoData, pdhStatusNoInstance:
+			return nil, true, nil
+		case errorSuccess:
+			return convertCounterItems(buffer, count), true, nil
+		default:
+			return nil, false, pdhStatusError("PdhGetFormattedCounterArrayW", status)
 		}
-		if status == pdhInvalidData {
-			return nil, nil
-		}
-		if status != errorSuccess {
-			return nil, pdhStatusError("PdhGetFormattedCounterArrayW", status)
-		}
-		return convertCounterItems(buffer, count), nil
 	}
-	return nil, fmt.Errorf("PdhGetFormattedCounterArrayW: instance set kept changing")
+	return nil, false, fmt.Errorf("PdhGetFormattedCounterArrayW: instance set kept changing")
 }
 
 func convertCounterItems(buffer []byte, count uint32) []pdhCounterItem {
@@ -358,11 +440,23 @@ func convertCounterItems(buffer []byte, count uint32) []pdhCounterItem {
 		return nil
 	}
 
+	start := uintptr(unsafe.Pointer(&buffer[0]))
+	end := start + uintptr(len(buffer))
 	items := unsafe.Slice((*pdhFmtCounterValueItem)(unsafe.Pointer(&buffer[0])), int(count))
 	result := make([]pdhCounterItem, 0, len(items))
 	for _, item := range items {
+		// The name lives inside the same PDH buffer. Checking the range before
+		// dereferencing keeps a bad provider pointer from reading arbitrary
+		// process memory, and the remaining length bounds the NUL scan.
+		name := ""
+		if item.Name != nil {
+			address := uintptr(unsafe.Pointer(item.Name))
+			if address >= start && address < end {
+				name = utf16PtrToString(item.Name, int((end-address)/2))
+			}
+		}
 		result = append(result, pdhCounterItem{
-			Name:   utf16PtrToString(item.Name),
+			Name:   name,
 			Value:  item.Value.DoubleValue,
 			Status: item.Value.CStatus,
 		})
@@ -370,15 +464,12 @@ func convertCounterItems(buffer []byte, count uint32) []pdhCounterItem {
 	return result
 }
 
-func utf16PtrToString(ptr *uint16) string {
-	if ptr == nil {
+func utf16PtrToString(ptr *uint16, maxChars int) string {
+	if ptr == nil || maxChars <= 0 {
 		return ""
 	}
-	// Counter instance names are NUL-terminated inside the PDH buffer. The
-	// bound only protects against a malformed buffer.
-	const maxLength = 4096
 	length := 0
-	for length < maxLength {
+	for length < maxChars {
 		char := *(*uint16)(unsafe.Add(unsafe.Pointer(ptr), uintptr(length)*unsafe.Sizeof(*ptr)))
 		if char == 0 {
 			break
@@ -388,7 +479,10 @@ func utf16PtrToString(ptr *uint16) string {
 	return syscall.UTF16ToString(unsafe.Slice(ptr, length))
 }
 
-var gpuCounterDumpOnce sync.Once
+var (
+	gpuCounterDumpOnce    sync.Once
+	gpuInstanceFormatOnce sync.Once
+)
 
 // dumpGPUCountersOnce records what the local Windows actually exposes. The
 // counter names in this file come from documentation and other monitoring
@@ -427,6 +521,9 @@ func enumerateCounterObject(object string) ([]string, []string, error) {
 	}
 	if status != errorSuccess && status != pdhMoreData {
 		return nil, nil, pdhStatusError(fmt.Sprintf("PdhEnumObjectItemsW(%q)", object), status)
+	}
+	if counterChars > maxPDHEnumChars || instanceChars > maxPDHEnumChars {
+		return nil, nil, fmt.Errorf("PdhEnumObjectItemsW(%q): buffer sizes %d/%d exceed %d UTF-16 units", object, counterChars, instanceChars, maxPDHEnumChars)
 	}
 
 	counters := make([]uint16, counterChars)

@@ -51,6 +51,12 @@ func TestParseGPUCounterInstance(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "numeric suffix after the engine type is part of engtype",
+			in:   "pid_7_" + luid + "_phys_0_eng_1_engtype_Compute_0",
+			want: gpuEngineSample{LUID: 0xABCD, Phys: 0, Eng: 1, EngType: "Compute_0"},
+			ok:   true,
+		},
+		{
 			name: "non-zero LUID high part",
 			in:   "pid_7_luid_0x00000012_0x34567890_phys_0_eng_0_engtype_Copy",
 			want: gpuEngineSample{LUID: testLUID(0x12, 0x34567890), EngType: "Copy"},
@@ -139,6 +145,12 @@ func TestParseGPUMemoryInstance(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "newer counter set adds a part field",
+			in:   "luid_0x00000000_0x0000ABCD_phys_0_part_0",
+			want: gpuMemorySample{LUID: 0xABCD, Phys: 0},
+			ok:   true,
+		},
+		{
 			name: "missing phys",
 			in:   "luid_0x00000000_0x0000ABCD",
 		},
@@ -202,13 +214,13 @@ func TestAggregateGPUAdapters(t *testing.T) {
 			want:     []gpuAdapter{wantAdapter("Card A", 55, 0, adapterA.VRAM)},
 		},
 		{
-			name: "engine types with underscores stay distinct",
+			name: "fields appended after engtype do not split one engine",
 			engines: []gpuEngineSample{
-				testEngine(luidA, 0, 0, "Video_Decode", 70),
-				testEngine(luidA, 0, 1, "VideoDecode", 20),
+				testEngine(luidA, 0, 0, "3D", 40),
+				testEngine(luidA, 0, 0, "3D_session_1", 40),
 			},
 			adapters: []gpuAdapterInfo{adapterA},
-			want:     []gpuAdapter{wantAdapter("Card A", 70, 0, adapterA.VRAM)},
+			want:     []gpuAdapter{wantAdapter("Card A", 80, 0, adapterA.VRAM)},
 		},
 		{
 			name: "values above 100 are clamped",

@@ -18,12 +18,7 @@ import (
 	"github.com/shirou/gopsutil/v4/sensors"
 )
 
-const (
-	diskUsageTimeout = 2 * time.Second
-	// GPU readings are supplementary; a stalled counter provider must not delay
-	// the aggregate endpoint beyond a fraction of the polling interval.
-	gpuCollectionTimeout = 800 * time.Millisecond
-)
+const diskUsageTimeout = 2 * time.Second
 
 type batteryInfo struct {
 	HasBattery bool    `json:"hasBattery"`
@@ -103,21 +98,6 @@ func partitionsWithTimeout(timeout time.Duration) []disk.PartitionStat {
 	case r := <-ch:
 		return r.p
 	case <-time.After(timeout + time.Second):
-		return nil
-	}
-}
-
-// gpuAdaptersWithTimeout bounds the platform GPU query, which talks to PDH and
-// DXGI and is the only part of /all that depends on external drivers.
-func gpuAdaptersWithTimeout(timeout time.Duration) []gpuAdapter {
-	ch := make(chan []gpuAdapter, 1)
-	go func() {
-		ch <- queryGPUUtilization()
-	}()
-	select {
-	case adapters := <-ch:
-		return adapters
-	case <-time.After(timeout):
 		return nil
 	}
 }
@@ -298,7 +278,6 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 		hostInfo    *host.InfoStat
 		sensorData  []sensors.TemperatureStat
 		batData     batteryInfo
-		gpuData     []gpuAdapter
 	)
 
 	// Parse ?metrics=cpu,memory,... to decide which dimensions to actually collect (true on-demand query).
@@ -314,6 +293,12 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 	// Utilization, temperature and memory are three UI metrics on one Go
 	// payload; any of them being enabled has to drive the collection.
 	needGPU := enabled == nil || enabled["gpu"] || enabled["gpuTemp"] || enabled["gpuMem"]
+	if needGPU {
+		// The sampler owns the PDH query; a request only arms it. The cached
+		// value may be one tick behind, which is the same contract as CPU and
+		// battery sampling.
+		setGPUEnabled(true)
+	}
 
 	// CPU group
 	if needCPU {
@@ -404,18 +389,6 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	// GPU group
-	if needGPU {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			adapters := gpuAdaptersWithTimeout(gpuCollectionTimeout)
-			mu.Lock()
-			gpuData = adapters
-			mu.Unlock()
-		}()
-	}
-
 	// Battery group
 	if needBattery {
 		wg.Add(1)
@@ -471,7 +444,7 @@ func getAll(w http.ResponseWriter, r *http.Request) {
 			Info: hostInfo, Sensors: sensorData,
 		},
 		Battery: batData,
-		GPU:     gpuData,
+		GPU:     currentGPUAdapters(),
 	}})
 }
 

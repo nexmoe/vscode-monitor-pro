@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // gpuAdapter mirrors the fields the extension already consumes from
@@ -190,6 +192,13 @@ func parseHex32(value string) (uint32, bool) {
 // represents the whole adapter. Averaging engines or adapters would understate
 // a card whose 3D engine is saturated while its copy engine idles.
 //
+// The key deliberately excludes EngType. The engine index already identifies
+// the engine within an adapter, so the type text adds no grouping value; if a
+// future instance name appends a field after engtype (e.g.
+// "engtype_3D_session_1"), keying on the parsed text would split one engine
+// into several groups and silently turn a cross-process sum into a per-process
+// maximum.
+//
 // Memory counters are summed per LUID because they are per-phys (and, on the
 // newer counter set, per-part) readings of the same adapter's allocation.
 func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, adapters []gpuAdapterInfo) []gpuAdapter {
@@ -209,10 +218,9 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, a
 			continue
 		}
 		engineTotals[gpuEngineKey{
-			LUID:    engine.LUID,
-			Phys:    engine.Phys,
-			Eng:     engine.Eng,
-			EngType: engine.EngType,
+			LUID: engine.LUID,
+			Phys: engine.Phys,
+			Eng:  engine.Eng,
 		}] += engine.Utilization
 	}
 
@@ -273,8 +281,14 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, a
 			adapter.MemUsed = 0
 		}
 		// The view renders used/total as a percentage, so driver accounting that
-		// exceeds the DXGI capacity would draw above 100%.
+		// exceeds the DXGI capacity would draw above 100%. A mismatch between
+		// the PDH usage counter and DXGI capacity is the only clue when an
+		// integrated GPU's dedicated figures disagree, so report it once per
+		// adapter instead of every frame.
 		if adapter.MemTotal > 0 && adapter.MemUsed > adapter.MemTotal {
+			if _, logged := gpuMemoryClampLogged.LoadOrStore(luid, struct{}{}); !logged {
+				log.Printf("monitor: GPU memory usage %.0f exceeds the DXGI dedicated capacity %.0f on %q; reporting the capacity as used", adapter.MemUsed, adapter.MemTotal, adapter.Name)
+			}
 			adapter.MemUsed = adapter.MemTotal
 		}
 		result = append(result, adapter)
@@ -283,11 +297,12 @@ func aggregateGPUAdapters(engines []gpuEngineSample, memory []gpuMemorySample, a
 }
 
 type gpuEngineKey struct {
-	LUID    uint64
-	Phys    uint32
-	Eng     uint32
-	EngType string
+	LUID uint64
+	Phys uint32
+	Eng  uint32
 }
+
+var gpuMemoryClampLogged sync.Map
 
 func clampPercent(value float64) float64 {
 	if value < 0 {

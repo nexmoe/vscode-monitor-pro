@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -50,4 +51,51 @@ func TestSamplerCacheIsSafeForConcurrentReaders(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestGPUCacheRoundTrip(t *testing.T) {
+	want := []gpuAdapter{{Name: "Card A", Utilization: 12.5, MemUsed: 1024, MemTotal: 2048}}
+	setGPUAdapters(want)
+	if got := currentGPUAdapters(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("gpu adapters = %+v, want %+v", got, want)
+	}
+
+	setGPUAdapters(nil)
+	if got := currentGPUAdapters(); got != nil {
+		t.Fatalf("gpu adapters = %+v, want nil", got)
+	}
+}
+
+func TestFailedGPUSampleKeepsPreviousAdapters(t *testing.T) {
+	want := []gpuAdapter{{Name: "Card A", Utilization: 12}}
+	setGPUAdapters(want)
+	t.Cleanup(func() { setGPUAdapters(nil) })
+
+	applyGPUSample(nil, false)
+	if got := currentGPUAdapters(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("failed sample cleared the cache: %+v", got)
+	}
+
+	applyGPUSample(nil, true)
+	if got := currentGPUAdapters(); got != nil {
+		t.Fatalf("successful empty sample should clear the cache, got %+v", got)
+	}
+}
+
+// A machine with every GPU metric disabled must not pay for PDH/DXGI work, and
+// a skipped sample must keep the last published list instead of clearing it.
+func TestGPUSamplingIsGated(t *testing.T) {
+	want := []gpuAdapter{{Name: "Card A", Utilization: 33}}
+	setGPUAdapters(want)
+	setGPUEnabled(false)
+	t.Cleanup(func() {
+		setGPUEnabled(false)
+		setGPUAdapters(nil)
+	})
+
+	refreshSamples()
+
+	if got := currentGPUAdapters(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("disabled GPU sampling changed the cache: %+v", got)
+	}
 }
