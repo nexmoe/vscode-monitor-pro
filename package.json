@@ -199,7 +199,7 @@
               "view": "line"
             },
             "swap": {
-              "color": "--vscode-charts-green",
+              "color": "--vscode-terminal-ansiYellow",
               "enabled": true,
               "view": "line"
             },

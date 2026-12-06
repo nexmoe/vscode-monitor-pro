@@ -87,7 +87,9 @@ export const RESOURCE_USAGE_CARDS: readonly ResourceUsageCard[] = [
     // space. Hidden entirely on hosts without swap space.
     defaultEnabled: true,
     defaultView: "line",
-    defaultColor: "--vscode-charts-green",
+    // Yellow separates swap from Memory's green; the chart yellow token is
+    // already taken by Disk Read, so this one uses its terminal counterpart.
+    defaultColor: "--vscode-terminal-ansiYellow",
   },
   {
     id: "netRx",

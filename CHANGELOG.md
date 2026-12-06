@@ -8,7 +8,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ### Changed
 
-- **Memory Used is replaced by Swap**: the opt-in status bar item and the Resource Usage card now report swap used/total instead of total used memory. Swap comes from the existing data sources (systeminformation on Linux and macOS, gopsutil `SwapMemory` in the Windows backend, mactop's own swap figures on Apple Silicon), so the numbers match what the operating system reports. The status bar switch stays off by default while the dashboard card is enabled, and the card is hidden on hosts without swap space.
+- **Memory Used is replaced by Swap**: the opt-in status bar item and the Resource Usage card now report swap used/total instead of total used memory. Swap comes from the existing data sources (systeminformation on Linux and macOS, gopsutil `SwapMemory` in the Windows backend, mactop's own swap figures on Apple Silicon), so the numbers match what the operating system reports. The status bar switch stays off by default while the dashboard card is enabled, and the card is hidden on hosts without swap space. Swap draws a yellow line, distinct from Memory's green.
 - **Memory Active is now Memory**: the status bar item, the Resource Usage card and its setting description are shortened to Memory. The figure is unchanged and still active memory (`mem.active`); on Windows and on the mactop backend, which report no separate active figure, it remains equal to used memory.
 
 ### Breaking Changes
