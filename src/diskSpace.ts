@@ -3,27 +3,10 @@ import type { SystemSnapshot } from "./systemData";
 export type FsSizeEntry = SystemSnapshot["fsSize"][number];
 
 /**
- * Deduplicate fsSize entries by physical device so disk capacity is not
- * double-counted.
- *
- * Background: both systeminformation's fsSize() and the Go backend's
- * disk.usage return one row per mount point. The same physical disk can appear
- * multiple times under "all" (btrfs subvolumes, snapshots, bind mounts,
- * overlay, snap loop, etc.), and each row reports the whole pool capacity.
- * Summing size/used directly would add the same capacity multiple times.
- *
- * The deduplication key is `fs` (the device source, e.g. /dev/nvme0n1p2,
- * overlay, tmpfs); if `fs` is empty it falls back to `mount`.
- * Within each group the representative is chosen by largest `used` value
- * (so the data volume wins over the system volume on macOS APFS), breaking
- * ties by shortest mount path.
- *
- * Result: one row per physical disk and per virtual filesystem. Windows drive
- * letters are naturally unique, so deduplication is a no-op there.
- * The function is pure and idempotent.
- */
-/**
  * Extract the deduplication grouping key.
+ *
+ * `fs` is the device source (e.g. /dev/nvme0n1p2, overlay, tmpfs); when it is
+ * empty the mount point is used instead.
  *
  * macOS APFS: multiple volumes of the same container have device paths like
  * /dev/diskNsM (or /dev/diskNsMsR) and must be merged by physical disk
@@ -43,6 +26,24 @@ function getDedupeKey(row: FsSizeEntry): string {
   return (row.mount && row.mount.trim()) || "";
 }
 
+/**
+ * Deduplicate fsSize entries by physical device so disk capacity is not
+ * double-counted.
+ *
+ * Background: both systeminformation's fsSize() and the Go backend's
+ * disk.usage return one row per mount point. The same physical disk can appear
+ * multiple times under "all" (btrfs subvolumes, snapshots, bind mounts,
+ * overlay, snap loop, etc.), and each row reports the whole pool capacity.
+ * Summing size/used directly would add the same capacity multiple times.
+ *
+ * Within each group the representative is chosen by largest `used` value
+ * (so the data volume wins over the system volume on macOS APFS), breaking
+ * ties by shortest mount path.
+ *
+ * Result: one row per physical disk and per virtual filesystem. Windows drive
+ * letters are naturally unique, so deduplication is a no-op there.
+ * The function is pure and idempotent.
+ */
 export function dedupeFsSize(rows: FsSizeEntry[]): FsSizeEntry[] {
   if (!rows || rows.length <= 1) {
     return rows;

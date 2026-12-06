@@ -18,7 +18,7 @@ export type CollectDimension =
   | "cpuCurrentSpeed" // SI.cpuCurrentSpeed()    -> cpuSpeed
   | "cpuTemperature" // SI.cpuTemperature()     -> cpuTemp
   | "battery" // SI.battery()           -> battery
-  | "gpu"; // SI.graphics()          -> gpu, gpuTemp, gpuMem
+  | "gpu"; // resolveGpuCards()      -> gpu, gpuTemp, gpuMem
 
 /**
  * UI metric section -> collection dimension (SI.* call name).
@@ -47,7 +47,7 @@ export const METRIC_TO_DIMENSION: Record<MetricsExist, CollectDimension> = {
   osDistro: "osInfo",
   uptime: "currentLoad", // computed locally; placeholder only, SI is not queried
   // All three GPU charts (utilization / temperature / memory) come from the
-  // single SI.graphics() call, so they share the gpu dimension.
+  // single resolveGpuCards() call, so they share the gpu dimension.
   gpu: "gpu",
   gpuTemp: "gpu",
   gpuMem: "gpu",

@@ -571,8 +571,11 @@ export class ResourceUsageProvider implements vscode.WebviewViewProvider {
         uptime: formatUptime(t.uptime, getUptimeFormat()),
         diskSpaceMounts: JSON.stringify(t.diskSpace),
         // Per-card metadata for the GPU array view: model name plus a
-        // byte-formatted used/total memory string. Formatted here because the
-        // webview has no byteFormat equivalent honoring per-metric sig digits.
+        // used/total memory string. The string is pre-formatted here so the card
+        // list reuses the same fmtMem presentation (per-metric significant
+        // digits, unit system, spacing) as the gpuMem metric; the webview only
+        // renders it instead of rebuilding the used/total composition from
+        // numbers.
         gpuCards: JSON.stringify(
           current.gpuCards.map((c) => ({
             model: c.model,

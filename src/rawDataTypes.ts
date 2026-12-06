@@ -16,7 +16,6 @@ export interface GoAllResponse {
   disk: GoDiskData;
   network: GoNetworkData;
   host: GoHostData;
-  load: GoLoadData;
   battery: GoBatteryData | null;
   // Optional so an older backend binary without GPU collection still parses.
   gpu?: GoGPUAdapter[];
@@ -38,7 +37,6 @@ export interface GoGPUAdapter {
 export interface GoCPUData {
   info: GoCPUInfo[];
   percent: number[];
-  times: GoCPUTimes[];
 }
 
 export interface GoCPUInfo {
@@ -55,20 +53,6 @@ export interface GoCPUInfo {
   cacheSize: number;
   flags: string[];
   microcode: string;
-}
-
-export interface GoCPUTimes {
-  cpu: string;
-  user: number;
-  system: number;
-  idle: number;
-  nice: number;
-  iowait: number;
-  irq: number;
-  softirq: number;
-  steal: number;
-  guest: number;
-  guestNice: number;
 }
 
 export interface GoMemoryData {
@@ -109,16 +93,8 @@ export interface GoSwapMemoryStat {
 }
 
 export interface GoDiskData {
-  partitions: GoPartitionStat[];
   usage: GoUsageStat[];
   ioCounters: Record<string, GoDiskIOCountersStat>;
-}
-
-export interface GoPartitionStat {
-  device: string;
-  mountpoint: string;
-  fstype: string;
-  opts: string[];
 }
 
 export interface GoUsageStat {
@@ -195,23 +171,4 @@ export interface GoTemperatureStat {
   temperature: number;
   sensorHigh: number;
   sensorCritical: number;
-}
-
-export interface GoLoadData {
-  avg: GoLoadAvgStat;
-  misc: GoLoadMiscStat;
-}
-
-export interface GoLoadAvgStat {
-  load1: number;
-  load5: number;
-  load15: number;
-}
-
-export interface GoLoadMiscStat {
-  procsTotal: number;
-  procsCreated: number;
-  procsRunning: number;
-  procsBlocked: number;
-  ctxt: number;
 }

@@ -192,7 +192,10 @@ class SystemDataProvider {
    * - Mismatch -> stale tick, silently exit without scheduling
    */
   private _gen = 0;
-  private readonly _MAX_RETRIES = 3;
+  // Backoff starts at the first failure and never gives up, so this is not a
+  // retry limit: it only selects the failure count at which the log line
+  // switches from the error detail to the current backoff interval.
+  private readonly _BACKOFF_LOG_THRESHOLD = 3;
 
   constructor(interval = 2000) {
     this._interval = interval;
@@ -312,7 +315,7 @@ class SystemDataProvider {
       } catch (e) {
         this._consecutiveFailures++;
         const logMsg =
-          this._consecutiveFailures >= this._MAX_RETRIES
+          this._consecutiveFailures >= this._BACKOFF_LOG_THRESHOLD
             ? l10n.t(
                 "Collection failed ({0}x), backing off to {1}ms",
                 this._consecutiveFailures,

@@ -207,6 +207,9 @@ export function getRawResourceUsageSettings(): RawResourceUsageSettings {
   };
 }
 
+/** The `resourceUsage` keys the view is allowed to write back. */
+export type ResourceUsageBackWriteKey = "charts" | "chartsOrder";
+
 /**
  * Write one `resourceUsage` key at the user level.
  *
@@ -215,9 +218,6 @@ export function getRawResourceUsageSettings(): RawResourceUsageSettings {
  * repository. Only the addressed key is written, so the settings file keeps
  * holding exactly what the user changed.
  */
-/** The `resourceUsage` keys the view is allowed to write back. */
-export type ResourceUsageBackWriteKey = "charts" | "chartsOrder";
-
 export function updateResourceUsageSetting(
   key: ResourceUsageBackWriteKey,
   value: unknown,
